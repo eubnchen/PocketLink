@@ -1,0 +1,151 @@
+package com.pocketlink.host.activation
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import com.pocketlink.host.scrcpy.ScrcpyVideoConfig
+import com.pocketlink.host.service.NotificationBridgeService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class HyperOsChecklistState(
+    val developerOptionsEnabled: Boolean,
+    val batteryOptimizationIgnored: Boolean,
+    val notificationPermissionGranted: Boolean,
+    val notificationListenerEnabled: Boolean,
+    val shizukuRunning: Boolean,
+    val shizukuGranted: Boolean,
+    val activeBackendLabel: String
+)
+
+class ActivationManager(private val context: Context) {
+    val shizuku = ShizukuBackend(context)
+    val wirelessAdb = WirelessAdbBackend(context)
+
+    private val _preferredMode = MutableStateFlow("auto") // auto | shizuku | wireless_adb
+    val preferredMode: StateFlow<String> = _preferredMode.asStateFlow()
+
+    fun setPreferredMode(mode: String) {
+        _preferredMode.value = mode
+    }
+
+    suspend fun resolveReadyBackend(): ActivationBackend? {
+        return when (_preferredMode.value) {
+            "shizuku" -> if (shizuku.isReady()) shizuku else null
+            "wireless_adb" -> if (wirelessAdb.isReady()) wirelessAdb else null
+            else -> when {
+                shizuku.isReady() -> shizuku
+                wirelessAdb.isReady() -> wirelessAdb
+                else -> null
+            }
+        }
+    }
+
+    suspend fun startScrcpy(config: ScrcpyVideoConfig): ScrcpySessionHandle {
+        val backend = resolveReadyBackend()
+            ?: throw IllegalStateException("未激活：请先在首页通过 Shizuku 或无线调试 6 位配对码完成激活")
+        return backend.startScrcpy(config)
+    }
+
+    fun inspectChecklist(): HyperOsChecklistState {
+        val devEnabled = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+        }.getOrDefault(false)
+
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val batteryIgnored = pm.isIgnoringBatteryOptimizations(context.packageName)
+
+        val notifPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
+        val enabledListeners = Settings.Secure.getString(
+            context.contentResolver,
+            "enabled_notification_listeners"
+        ).orEmpty()
+        val myListener = ComponentName(context, NotificationBridgeService::class.java).flattenToString()
+        val notifListener = enabledListeners.contains(myListener)
+
+        val shizukuRunning = shizuku.isShizukuRunning()
+        val shizukuGranted = shizuku.hasPermission()
+
+        val label = when {
+            shizukuRunning && shizukuGranted -> "Shizuku 已就绪"
+            else -> "无线调试待命"
+        }
+
+        return HyperOsChecklistState(
+            developerOptionsEnabled = devEnabled,
+            batteryOptimizationIgnored = batteryIgnored,
+            notificationPermissionGranted = notifPerm,
+            notificationListenerEnabled = notifListener,
+            shizukuRunning = shizukuRunning,
+            shizukuGranted = shizukuGranted,
+            activeBackendLabel = label
+        )
+    }
+
+    fun openDeveloperOptions() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openBatteryOptimizationSettings() {
+        val intent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }.onFailure {
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(fallback) }
+        }
+    }
+
+    fun openHyperOsAutoStartSettings() {
+        val miuiIntent = Intent().apply {
+            component = ComponentName(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity"
+            )
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(miuiIntent) }.onFailure {
+            val fallback = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(fallback) }
+        }
+    }
+
+    fun openNotificationListenerSettings() {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun shutdown() {
+        shizuku.shutdown()
+        wirelessAdb.shutdown()
+    }
+}

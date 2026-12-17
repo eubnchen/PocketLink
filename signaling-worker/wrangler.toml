@@ -1,0 +1,23 @@
+name = "pocketlink-signaling"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[observability]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "SIGNALING_ROOM"
+class_name = "SignalingRoom"
+
+# SQLite-backed Durable Objects are supported on Cloudflare Workers Free Plan
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignalingRoom"]
+
+[vars]
+TURN_TTL_SECONDS = "3600"
+
+# Set secrets via `wrangler secret put`:
+# - ACCESS_PASSCODE     (optional personal passcode, recommended to prevent unauthorized TURN usage)
+# - CF_TURN_KEY_ID      (optional Cloudflare Realtime TURN Key ID)
+# - CF_TURN_API_TOKEN   (optional Cloudflare Realtime TURN Secret API Token)

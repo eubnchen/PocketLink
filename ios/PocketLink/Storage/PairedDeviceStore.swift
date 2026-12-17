@@ -1,0 +1,63 @@
+import Foundation
+import PocketLinkCore
+import Security
+
+@MainActor
+final class PairedDeviceStore: ObservableObject {
+    @Published private(set) var devices: [PairedDevice] = []
+
+    private let service = "com.pocketlink.ios.paired-devices"
+    private let account = "devices_v1"
+
+    init() {
+        load()
+    }
+
+    func load() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else {
+            devices = []
+            return
+        }
+        if let decoded = try? JSONDecoder().decode([PairedDevice].self, from: data) {
+            devices = decoded
+        }
+    }
+
+    func upsert(_ device: PairedDevice) {
+        if let idx = devices.firstIndex(where: { $0.id == device.id }) {
+            devices[idx] = device
+        } else {
+            devices.insert(device, at: 0)
+        }
+        save()
+    }
+
+    func remove(id: String) {
+        devices.removeAll { $0.id == id }
+        save()
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(devices) else { return }
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(baseQuery as CFDictionary)
+
+        var addQuery = baseQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(addQuery as CFDictionary, nil)
+    }
+}

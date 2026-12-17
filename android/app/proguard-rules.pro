@@ -1,0 +1,5 @@
+-keep class com.pocketlink.host.activation.ShizukuShellService { *; }
+-keep class com.pocketlink.host.activation.IShellBridge** { *; }
+-keep class org.webrtc.** { *; }
+-keep class io.github.muntashirakon.adb.** { *; }
+-keep class rikka.shizuku.** { *; }

@@ -1,0 +1,33 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Node / Cloudflare Workers
+signaling-worker/node_modules/
+signaling-worker/.wrangler/
+signaling-worker/dist/
+signaling-worker/.dev.vars
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/dist/
+android/local.properties
+android/*.jks
+android/*.keystore
+android/app/src/main/assets/scrcpy-server.jar
+
+# iOS / Xcode
+ios/.build/
+ios/build/
+ios/DerivedData/
+ios/*.xcodeproj/
+ios/*.xcworkspace/
+ios/Payload/
+ios/*.ipa
+ios/PocketLinkCore/.build/
+ios/PocketLinkCore/.swiftpm/
