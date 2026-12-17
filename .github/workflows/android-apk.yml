@@ -34,6 +34,25 @@ jobs:
       - name: Run unit tests (crypto, scrcpy v5.1 wire codec, chunker)
         run: gradle testDebugUnitTest --stacktrace
 
+      - name: Prepare signing keystore (uses secret or auto-generates fallback keystore)
+        run: |
+          if [ -z "${ANDROID_KEYSTORE_PATH:-}" ]; then
+            keytool -genkeypair -v \
+              -keystore "$PWD/pocketlink-ci.jks" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias pocketlink \
+              -storepass pocketlink123 \
+              -keypass pocketlink123 \
+              -dname "CN=PocketLink, O=PocketLink, C=US"
+            echo "ANDROID_KEYSTORE_PATH=$PWD/pocketlink-ci.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=pocketlink123" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=pocketlink" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=pocketlink123" >> "$GITHUB_ENV"
+          fi
+
       - name: Build Release APK (embeds SHA-256 verified scrcpy-server v5.1)
         run: gradle assembleRelease --stacktrace
 
