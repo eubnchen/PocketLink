@@ -3,10 +3,11 @@ import SwiftUI
 @main
 struct PocketLinkApp: App {
     @StateObject private var deviceStore = PairedDeviceStore()
+    @StateObject private var settingsStore = AppSettingsStore()
 
     var body: some Scene {
         WindowGroup {
-            DeviceListView(store: deviceStore)
+            DeviceListView(store: deviceStore, settings: settingsStore)
         }
     }
 }

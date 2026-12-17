@@ -30,6 +30,43 @@ data class IceFetchResult(
     val iceServers: List<PeerConnection.IceServer>
 )
 
+data class SignalingHealthInfo(
+    val ok: Boolean,
+    val passcodeRequired: Boolean,
+    val turnConfigured: Boolean
+)
+
+object SignalingHealthChecker {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun check(rawBaseUrl: String): Result<SignalingHealthInfo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val clean = rawBaseUrl.trim().trimEnd('/')
+            require(clean.startsWith("https://") || clean.startsWith("http://")) {
+                "请输入以 https:// 开头的完整地址"
+            }
+            val req = Request.Builder().url("$clean/health").get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IOException("服务器返回 HTTP ${resp.code}")
+                }
+                val json = JSONObject(resp.body?.string().orEmpty())
+                if (!json.optBoolean("ok", false)) {
+                    throw IOException("响应格式不匹配 PocketLink 信令服务")
+                }
+                SignalingHealthInfo(
+                    ok = true,
+                    passcodeRequired = json.optBoolean("passcodeRequired", false),
+                    turnConfigured = json.optBoolean("turnConfigured", false)
+                )
+            }
+        }
+    }
+}
+
 interface SignalingCallbacks {
     fun onConnectionStateChanged(connected: Boolean, message: String)
     fun onPeerState(hostOnline: Boolean, clientOnline: Boolean)

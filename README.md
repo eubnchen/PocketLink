@@ -41,8 +41,8 @@ PocketLink/
    npx wrangler secret put CF_TURN_API_TOKEN
    npx wrangler deploy
    ```
-2. **安装 Android 端**：从 GitHub Actions `PocketLink-Android-APK` 下载 `PocketLink-Android-v1.0.0.apk` 安装到 Android 手机，按 App 内「澎湃 OS / Android 权限体检」完成无线调试或 Shizuku 激活。
-3. **安装 iOS 端**：从 GitHub Actions `PocketLink-iOS-Unsigned-IPA` 下载 `PocketLink-iOS-v1.0.0-unsigned.ipa`，使用 `lcsign` 签名安装到 iPhone。
+2. **安装 Android 端**：从 GitHub Actions `PocketLink-Android-APK` 下载 `PocketLink-Android-v1.1.0.apk` 安装到 Android 手机，按 App 内 4 步新手引导完成无线调试或 Shizuku 激活与保活设置。
+3. **安装 iOS 端**：从 GitHub Actions `PocketLink-iOS-Unsigned-IPA` 下载 `PocketLink-iOS-v1.1.0-unsigned.ipa`，使用 `lcsign` 签名安装到 iPhone。
 4. **扫码配对**：打开 Android 端首页二维码，用 iPhone 端扫码即可直连。
 
 详细协议见 [`docs/protocol.md`](docs/protocol.md)。

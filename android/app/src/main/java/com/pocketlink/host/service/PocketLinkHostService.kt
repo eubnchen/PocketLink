@@ -37,6 +37,7 @@ data class HostServiceState(
     val signalingStatus: String = "未启动",
     val clientOnline: Boolean = false,
     val streamingActive: Boolean = false,
+    val streamingStartedAtMs: Long = 0L,
     val liveStats: SessionLiveStats = SessionLiveStats()
 )
 
@@ -204,14 +205,20 @@ class PocketLinkHostService : Service() {
                     }
                     releaseSessionWakeLock()
                     HostServiceController.update {
-                        it.copy(streamingActive = false, liveStats = SessionLiveStats())
+                        it.copy(
+                            streamingActive = false,
+                            streamingStartedAtMs = 0L,
+                            liveStats = SessionLiveStats()
+                        )
                     }
                     updateNotification("信令已在线（待机低功耗 · 上次结束: $reason）")
                 }
             )
             activeSession = session
             session.initialize(ice)
-            HostServiceController.update { it.copy(streamingActive = true) }
+            HostServiceController.update {
+                it.copy(streamingActive = true, streamingStartedAtMs = System.currentTimeMillis())
+            }
             updateNotification("正在与 iPhone 建立 P2P/WebRTC 连接…")
             sig.sendSessionReady(sessionId)
         }

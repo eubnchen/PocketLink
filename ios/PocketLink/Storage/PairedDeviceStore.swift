@@ -46,6 +46,22 @@ final class PairedDeviceStore: ObservableObject {
         save()
     }
 
+    func rename(id: String, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = devices.firstIndex(where: { $0.id == id }) else { return }
+        let old = devices[idx]
+        devices[idx] = PairedDevice(
+            id: old.id,
+            name: trimmed,
+            signalingUrl: old.signalingUrl,
+            pairSecretB64Url: old.pairSecretB64Url,
+            accessPasscode: old.accessPasscode,
+            addedAt: old.addedAt
+        )
+        save()
+    }
+
     private func save() {
         guard let data = try? JSONEncoder().encode(devices) else { return }
         let baseQuery: [String: Any] = [

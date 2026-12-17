@@ -59,11 +59,17 @@ final class WebRtcController: NSObject, ObservableObject {
     private var telemetryTimer: Timer?
     private var foregroundObserver: NSObjectProtocol?
 
-    init(device: PairedDevice) {
+    init(
+        device: PairedDevice,
+        initialQuality: VideoQualityPreset = .defaultPreset,
+        autoCopyClipboard: Bool = false
+    ) {
         _ = Self.initSslOnce
         self.device = device
         self.factory = RTCPeerConnectionFactory()
         super.init()
+        self.selectedQuality = initialQuality
+        self.autoCopyRemoteClipboard = autoCopyClipboard
 
         displayEngine.onRequestVideoReset = { [weak self] in
             Task { @MainActor in

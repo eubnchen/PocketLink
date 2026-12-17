@@ -34,20 +34,19 @@ jobs:
       - name: Run unit tests (crypto, scrcpy v5.1 wire codec, chunker)
         run: gradle testDebugUnitTest --stacktrace
 
-      - name: Build Debug & Release APKs (embeds SHA-256 verified scrcpy-server v5.1)
-        run: gradle assembleDebug assembleRelease --stacktrace
+      - name: Build Release APK (embeds SHA-256 verified scrcpy-server v5.1)
+        run: gradle assembleRelease --stacktrace
 
-      - name: Package PocketLink named APKs and verify scrcpy-server.jar
+      - name: Package PocketLink Release APK and verify scrcpy-server.jar
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/PocketLink-Android-v1.0.0.apk
-          cp app/build/outputs/apk/debug/app-debug.apk dist/PocketLink-Android-v1.0.0-debug.apk
-          unzip -l dist/PocketLink-Android-v1.0.0.apk | grep "assets/scrcpy-server.jar"
+          cp app/build/outputs/apk/release/app-release.apk dist/PocketLink-Android-v1.1.0.apk
+          unzip -l dist/PocketLink-Android-v1.1.0.apk | grep "assets/scrcpy-server.jar"
           ls -lh dist/
 
-      - name: Upload PocketLink Android APKs
+      - name: Upload PocketLink Android APK
         uses: actions/upload-artifact@v4
         with:
           name: PocketLink-Android-APK
-          path: android/dist/*.apk
+          path: android/dist/PocketLink-Android-v1.1.0.apk
           retention-days: 30

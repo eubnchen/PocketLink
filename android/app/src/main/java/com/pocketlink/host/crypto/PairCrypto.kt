@@ -225,4 +225,11 @@ class HostConfigStore(context: Context) {
     fun setPreferredBackend(mode: String) {
         prefs.edit().putString("preferred_backend", mode).apply()
     }
+    fun isOnboardingCompleted(): Boolean = prefs.getBoolean("onboarding_completed", false)
+    fun setOnboardingCompleted(done: Boolean) {
+        prefs.edit().putBoolean("onboarding_completed", done).apply()
+    }
+    fun setNotificationSyncEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("notif_sync_enabled", enabled).apply()
+    }
 }
