@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.pocketlink.host.service.ScreenGuard
 import com.pocketlink.host.ui.PocketLinkRootScreen
 import rikka.shizuku.Shizuku
 
@@ -20,6 +21,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ScreenGuard.attach(this)
         runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermissionListener) }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -45,6 +47,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener) }
+        ScreenGuard.detach(this)
         super.onDestroy()
     }
 }

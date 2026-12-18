@@ -8,6 +8,10 @@ struct RemoteControlView: View {
     let onExit: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
+    @State private var accessTask: Task<Void, Never>?
+    @State private var attempted = false
+    @State private var admitted = false
     @Environment(\.dynamicTypeSize) private var dynamicType
     @StateObject private var controller: WebRtcController
     @State private var streamStarted: Date?
@@ -43,88 +47,28 @@ struct RemoteControlView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                // Native VideoToolbox / AVSampleBufferDisplayLayer zero-transcoding view
-                SampleBufferVideoView(engine: controller.displayEngine)
-                    .ignoresSafeArea()
-
-                // Direct UIKit multi-touch overlay mapped strictly to the video aspect-fit rect
-                TouchOverlayView(
-                    videoWidth: controller.videoWidth,
-                    videoHeight: controller.videoHeight
-                ) { action, pid, nx, ny in
-                    controller.sendTouch(action: action, pointerId: pid, xNorm: nx, yNorm: ny)
-                }
-                .ignoresSafeArea()
-
-                // Connection status overlay when not yet streaming
-                if controller.state != .streaming {
-                    statusOverlay
-                }
-
-                // Top toast banner & Chinese IME bar
-                VStack {
-                    if settings.hudStyle == .bottomBar {
-                        topStatusBar
-                    } else if controller.state != .streaming {
-                        HStack {
-                            Button {
-                                exitSession()
-                            } label: {
-                                Label("返回", systemImage: "chevron.left")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(.ultraThinMaterial, in: Capsule())
-                            }
-                            Spacer()
-                        }
-                    }
-
-                    if let toast = controller.toastBanner {
-                        Button {
-                            if !controller.lastRemoteClipboard.isEmpty && toast.contains("剪贴板") {
-                                UIPasteboard.general.string = controller.lastRemoteClipboard
-                            }
-                        } label: {
-                            Text(toast)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(.ultraThinMaterial, in: Capsule())
-                        }
-                        .transition(.opacity)
-                    }
-
-                    if settings.hudStyle == .floatingBall {
-                        FloatingRemoteButton(
-                            connected: controller.state == .streaming,
-                            hasNotifications: !controller.notifications.isEmpty,
-                            haptics: settings.hapticFeedbackEnabled,
-                            home: { navigateFromBall(.home) },
-                            recents: { navigateFromBall(.recents) },
-                            menu: {
-                                textInputFocused = false
-                                showFloatingMenu = true
-                            }
-                        )
+                if admitted {
+                    SampleBufferVideoView(engine: controller.displayEngine)
+                        .ignoresSafeArea()
+                    if needsProtection {
+                        RemoteProtectionView(controller: controller, end: exitSession)
                     } else {
-                        Spacer()
+                        liveControls(geo)
                     }
-
-                    if showTextBar {
-                        chineseInputBar
-                    }
-
-                    if settings.hudStyle == .bottomBar && showToolbar {
-                        bottomControlBar
-                    }
+                } else {
+                    accessPrompt
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(width: geo.size.width, height: geo.size.height)
+                if phase != .active {
+                    Color.black.ignoresSafeArea()
+                }
             }
+        }
+        .onChange(of: phase, initial: true) { _, current in sceneChanged(current) }
+        .onChange(of: settings.enableFrameReference) { _, enabled in
+            controller.setPrivacy(foreground: phase == .active, reference: enabled)
+        }
+        .onChange(of: needsProtection) { _, paused in
+            if paused { hideControls() }
         }
         // Keep the video HUD dark while sheets follow the system appearance.
         .environment(\.colorScheme, .dark)
@@ -134,7 +78,6 @@ struct RemoteControlView: View {
         .statusBarHidden(settings.hudStyle == .floatingBall || !showToolbar)
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
-            controller.connect()
         }
         .onChange(of: settings.autoCopyRemoteClipboard) { _, newValue in
             controller.autoCopyRemoteClipboard = newValue
@@ -144,7 +87,7 @@ struct RemoteControlView: View {
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
-            controller.disconnect(sendBye: true)
+            stopAccess()
         }
         .sheet(isPresented: $showFloatingMenu, onDismiss: finishPanelDismissal) {
             floatingControlSheet
@@ -161,6 +104,165 @@ struct RemoteControlView: View {
                     triggerHaptic()
                     controller.applyQuality(preset)
                 }
+            }
+        }
+    }
+
+    private func liveControls(_ geo: GeometryProxy) -> some View {
+        ZStack {
+            // Direct UIKit multi-touch overlay mapped strictly to the video aspect-fit rect
+            TouchOverlayView(
+                videoWidth: controller.videoWidth,
+                videoHeight: controller.videoHeight
+            ) { action, pid, nx, ny in
+                controller.sendTouch(action: action, pointerId: pid, xNorm: nx, yNorm: ny)
+            }
+            .ignoresSafeArea()
+
+            // Connection status overlay when not yet streaming
+            if controller.state != .streaming {
+                statusOverlay
+            }
+
+            // Top toast banner & Chinese IME bar
+            VStack {
+                if settings.hudStyle == .bottomBar {
+                    topStatusBar
+                } else if controller.state != .streaming {
+                    HStack {
+                        Button {
+                            exitSession()
+                        } label: {
+                            Label("返回", systemImage: "chevron.left")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        Spacer()
+                    }
+                }
+
+                if let toast = controller.toastBanner {
+                    Button {
+                        if !controller.lastRemoteClipboard.isEmpty && toast.contains("剪贴板") {
+                            UIPasteboard.general.string = controller.lastRemoteClipboard
+                        }
+                    } label: {
+                        Text(toast)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .transition(.opacity)
+                }
+
+                if settings.hudStyle == .floatingBall {
+                    FloatingRemoteButton(
+                        connected: controller.state == .streaming,
+                        hasNotifications: !controller.notifications.isEmpty,
+                        haptics: settings.hapticFeedbackEnabled,
+                        home: { navigateFromBall(.home) },
+                        recents: { navigateFromBall(.recents) },
+                        menu: {
+                            textInputFocused = false
+                            showFloatingMenu = true
+                        }
+                    )
+                } else {
+                    Spacer()
+                }
+
+                if showTextBar {
+                    chineseInputBar
+                }
+
+                if settings.hudStyle == .bottomBar && showToolbar {
+                    bottomControlBar
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    // MARK: - Local identity and session lifecycle
+
+    private var needsProtection: Bool {
+        controller.state == .streaming && !controller.screen.acceptsInput
+    }
+
+    private var accessPrompt: some View {
+        VStack(spacing: 20) {
+            Image(systemName: "lock.shield").font(.largeTitle)
+            Text("验证身份后连接 \(device.name)").font(.headline)
+            if accessTask != nil {
+                ProgressView("正在验证…")
+            } else {
+                Text("尚未连接。请检查 iPhone 的\(ControlAccess.name)设置后重试。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button("使用\(ControlAccess.name)重试", action: beginAccess)
+                    .buttonStyle(.borderedProminent)
+            }
+            Button("返回", action: exitSession)
+        }
+        .multilineTextAlignment(.center)
+        .padding(28)
+    }
+
+    private func beginAccess() {
+        guard phase == .active, accessTask == nil else { return }
+        attempted = true
+        if controller.state != .idle { controller.disconnect() }
+        admitted = !settings.requireBiometrics
+        if admitted {
+            controller.connect()
+            return
+        }
+        accessTask = Task { @MainActor in
+            let accepted = await ControlAccess.verify(reason: "验证身份以连接 \(device.name)")
+            guard !Task.isCancelled else { return }
+            accessTask = nil
+            guard accepted else { return }
+            admitted = true
+            controller.connect()
+        }
+    }
+
+    private func hideControls() {
+        destinationAfterPanel = nil
+        showFloatingMenu = false
+        showTextBar = false
+        textInputFocused = false
+        textDraft = ""
+        showNotifications = false
+        showQualityPicker = false
+    }
+
+    private func stopAccess() {
+        accessTask?.cancel()
+        accessTask = nil
+        attempted = false
+        admitted = false
+        hideControls()
+        showSettings = false
+        controller.setPrivacy(foreground: false, reference: settings.enableFrameReference)
+        controller.disconnect()
+    }
+
+    private func sceneChanged(_ current: ScenePhase) {
+        controller.setPrivacy(foreground: current == .active, reference: settings.enableFrameReference)
+        if current == .active {
+            if !attempted { beginAccess() }
+        } else {
+            hideControls()
+            // The system biometric prompt itself can temporarily make the scene inactive.
+            if current == .background && settings.requireBiometrics {
+                stopAccess()
             }
         }
     }
@@ -184,7 +286,7 @@ struct RemoteControlView: View {
 
     // Present the next sheet after the previous one has fully dismissed.
     private func finishPanelDismissal() {
-        guard let destination = destinationAfterPanel else { return }
+        guard let destination = destinationAfterPanel, !needsProtection, admitted else { return }
         destinationAfterPanel = nil
         switch destination {
         case .typing:
@@ -445,7 +547,7 @@ struct RemoteControlView: View {
     }
 
     private func exitSession() {
-        controller.disconnect(sendBye: true)
+        stopAccess()
         onExit()
     }
 
@@ -474,7 +576,7 @@ struct RemoteControlView: View {
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                 Button("重新连接") {
-                    controller.connect()
+                    beginAccess()
                 }
                 .buttonStyle(.borderedProminent)
             case .idle, .streaming:

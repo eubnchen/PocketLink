@@ -19,6 +19,8 @@ import com.pocketlink.host.scrcpy.ScrcpyVideoPacket
 import com.pocketlink.host.scrcpy.ScrcpyVideoReader
 import com.pocketlink.host.service.HostDashboard
 import com.pocketlink.host.service.LockClockSampler
+import com.pocketlink.host.service.LockState
+import com.pocketlink.host.service.ScreenGuard
 import com.pocketlink.host.service.NotificationRingBuffer
 import com.pocketlink.host.service.SyncedNotificationItem
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +99,7 @@ class WebRtcHostSession(
     private val dcAuthenticated = AtomicBoolean(false)
     private val hostAuthNonce = PairCrypto.randomHex(16)
     private val clipboardSeq = AtomicLong(1L)
+    private val lastDismissMs = AtomicLong(-10_000L)
 
     @Volatile
     private var peerConnection: PeerConnection? = null
@@ -296,13 +299,20 @@ class WebRtcHostSession(
         val writer = controlWriter ?: return
         when (val frame = BinaryControlParser.parse(bytes)) {
             is BinaryControlFrame.Touch -> {
+                // The lock may have changed since the last telemetry packet.
+                // Cancel a gesture crossing that boundary instead of completing a tap.
+                val action = if (frame.action == 3 || ScreenGuard.state(context) == LockState.OPEN) {
+                    frame.action
+                } else if (frame.action == 1) {
+                    3
+                } else return
                 val w = currentWidth.coerceAtLeast(1)
                 val h = currentHeight.coerceAtLeast(1)
                 val x = ((frame.xNorm / 65535f) * (w - 1)).roundToInt().coerceIn(0, w - 1)
                 val y = ((frame.yNorm / 65535f) * (h - 1)).roundToInt().coerceIn(0, h - 1)
                 runCatching {
                     writer.injectTouch(
-                        action = frame.action,
+                        action = action,
                         pointerId = frame.pointerId.toLong(),
                         x = x,
                         y = y,
@@ -313,6 +323,7 @@ class WebRtcHostSession(
                 }
             }
             is BinaryControlFrame.Scroll -> {
+                if (ScreenGuard.state(context) != LockState.OPEN) return
                 val w = currentWidth.coerceAtLeast(1)
                 val h = currentHeight.coerceAtLeast(1)
                 val x = ((frame.xNorm / 65535f) * (w - 1)).roundToInt().coerceIn(0, w - 1)
@@ -342,6 +353,7 @@ class WebRtcHostSession(
                 sendControlJson(
                     JSONObject()
                         .put("t", "auth_ok")
+                        .put("lockState", ScreenGuard.state(context).wire)
                         .put("mac", serverMac)
                         .put("deviceName", deviceName)
                         .put("width", currentWidth)
@@ -363,6 +375,28 @@ class WebRtcHostSession(
         val writer = controlWriter
 
         when (type) {
+            "key", "text", "clip_set", "rotate", "display_power" ->
+                if (ScreenGuard.state(context) != LockState.OPEN) return
+        }
+
+        when (type) {
+            "dismiss_keyguard" -> {
+                if (closed.get()) return
+                val request = obj.optString("request")
+                if (request.length != 36 || request.any { it !in "0123456789abcdef-" }) return
+                val now = android.os.SystemClock.elapsedRealtime()
+                val prior = lastDismissMs.get()
+                if (now - prior < 2500L || !lastDismissMs.compareAndSet(prior, now)) return
+                ScreenGuard.request(context, { dcAuthenticated.get() && !closed.get() }) { result ->
+                    scope.launch {
+                        if (dcAuthenticated.get() && !closed.get()) {
+                            sendControlJson(JSONObject()
+                                .put("t", "dismiss_result").put("request", request)
+                                .put("result", result).put("lockState", ScreenGuard.state(context).wire))
+                        }
+                    }
+                }
+            }
             "dashboard_request" -> {
                 // Keep snapshots off signaling and do not push new data to older controllers.
                 if (!closed.get()) {
@@ -449,6 +483,7 @@ class WebRtcHostSession(
                         .put("battery", battery)
                         .put("charging", charging)
                         .put("screenOn", pm.isInteractive)
+                        .put("lockState", ScreenGuard.state(context).wire)
                 )
             }
         }

@@ -33,6 +33,23 @@ final class AppSettingsStore: ObservableObject {
         didSet { objectWillChange.send() }
     }
 
+    @AppStorage("pl_require_biometrics") private(set) var requireBiometrics: Bool = false {
+        didSet { objectWillChange.send() }
+    }
+    @AppStorage("pl_frame_reference") var enableFrameReference: Bool = false {
+        didSet { objectWillChange.send() }
+    }
+
+    /// Verify both directions before changing the stored preference.
+    func setBiometricRequirement(_ enabled: Bool) async -> Bool {
+        guard enabled != requireBiometrics else { return true }
+        let action = enabled ? "开启" : "关闭"
+        let accepted = await ControlAccess.verify(reason: "验证身份以\(action)远控前的本机验证")
+        guard accepted, !Task.isCancelled else { return false }
+        requireBiometrics = enabled
+        return true
+    }
+
     var defaultQuality: VideoQualityPreset {
         let presets = VideoQualityPreset.presets
         guard defaultQualityIndex >= 0 && defaultQualityIndex < presets.count else {

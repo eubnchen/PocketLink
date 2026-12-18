@@ -188,7 +188,7 @@ Android 将 `scrcpy-server v5.1` 的每个 H.264 访问单元（Annex-B）按单
 1. **DataChannel 二次鉴权（建链后首要消息，鉴权通过前 Host 拒绝一切输入注入）**：
    - Host → Client: `{"t":"auth_challenge","nonce":"<32 hex>"}`
    - Client → Host: `{"t":"auth_response","nonce":"<client 32 hex>","mac":"<base64url(HMAC-SHA256(dcAuthKey, hostNonce + '|' + clientNonce))>"}`
-   - Host → Client: `{"t":"auth_ok","mac":"<base64url(HMAC-SHA256(dcAuthKey, clientNonce + '|' + hostNonce))>","deviceName":"Redmi K90","width":1080,"height":2400}`
+   - Host → Client: `{"t":"auth_ok","mac":"<base64url(HMAC-SHA256(dcAuthKey, clientNonce + '|' + hostNonce))>","deviceName":"Redmi K90","width":1080,"height":2400,"lockState":"open"}`
 2. **系统按键**：`{"t":"key","keycode":4,"action":"tap"|"down"|"up","meta":0}`
 3. **中英文打字**：`{"t":"text","value":"你好世界"}`（含非 ASCII 时 Host 自动走 `scrcpy` `SET_CLIPBOARD(paste=true)`）
 4. **亮息屏控制**：`{"t":"wake"}`、`{"t":"display_power","on":false}`
@@ -199,12 +199,18 @@ Android 将 `scrcpy-server v5.1` 的每个 H.264 访问单元（Annex-B）按单
    - `{"t":"notif_event","item":{...}}`
 8. **心跳与状态遥测**：
    - Client → Host: `{"t":"ping","ts":1700000000000}`
-   - Host → Client: `{"t":"pong","ts":1700000000000,"fps":60,"kbps":3600,"dropped":0,"battery":85,"charging":true,"screenOn":true}`
+   - Host → Client: `{"t":"pong","ts":1700000000000,"fps":60,"kbps":3600,"dropped":0,"battery":85,"charging":true,"screenOn":true,"lockState":"open"}`
 
 9. **设备摘要（v1.3.0，可选）**
    - 二次鉴权完成后，iPhone 发送 `{"t":"dashboard_request","knownClock":0}`，其后随心跳请求更新。已有截图时，`knownClock` 传该图的毫秒时间戳。旧版本可忽略此消息。
    - 安卓通过原有控制通道回复 `dashboard`。`durationSec` 顺序为今日、本周、本月、累计，`weekSec` 从周一到周日，单位均为秒。`timeZone` 使用安卓设备的时区标识，`battery` 为百分比或 -1。仅当通知同步已启用且监听服务可用时，`notificationAccess` 为真，`notifications` 提供按条数降序的最多 20 组名称和数量，不含正文。
    - `captureEnabled` 表示锁屏时钟选项。无图时 `capturedAtMs` 为 0。若新图与缓存不同，`clock` 附带不超过 24 KiB 的 JPEG 的 Base64 编码。截图只在设备本地识别与裁剪，不写入信令。iPhone 将摘要保存在受文件保护的本地缓存中，移除设备或替换密钥时清除。
+
+10. **安卓锁屏状态与收起请求（v1.3.1，可选）**
+    - 安卓在 `auth_ok` 和 `pong` 中发送 `lockState`。`auth_required` 表示安卓仍需要本机认证，`showing` 表示锁屏仍在显示但当前无需认证，`open` 表示锁屏已收起，`unknown` 表示状态未知。旧版安卓缺少此字段时沿用原有实时控制，不提供收起锁屏功能。明确返回 `unknown` 时暂停输入。`screenOn` 只反映交互状态，不能证明设备已解锁。
+    - 仅在 `showing` 状态下，iPhone 经单独的本机生物验证后，可通过已鉴权的控制通道发送 `{"t":"dismiss_keyguard","request":"<小写 UUID>"}`。安卓重新检查当前状态，仅在仍为 `showing` 时申请系统收起锁屏。请求不携带生物数据或锁屏凭据。
+    - 安卓响应示例为 `{"t":"dismiss_result","request":"<同一请求的 UUID>","result":"open","lockState":"open"}`。`result` 可为 `open`（已收起）、`local`（需本机认证）、`not_visible`（无法展示或系统拒绝）、`cancelled`（已取消）、`check`（需复查状态）或 `unknown`（未知）。不能将未收到响应视为成功。
+    - 黑屏前画面参考由 iPhone 在本地处理，无额外协议消息。历史画面仅供查看，不能发送触控或输入。
 
 ---
 

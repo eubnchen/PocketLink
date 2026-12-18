@@ -21,6 +21,18 @@ struct RemoteTelemetry {
     var turnEnabled: Bool = false
 }
 
+private final class AuthenticatedVideoFeed: @unchecked Sendable {
+    // Only used on videoQueue, including changes of connection and monitor.
+    weak var channel: RTCDataChannel?
+    var monitor: RemoteFrameMonitor?
+    var assembler = H264StreamReassembler()
+}
+
+struct ReadOnlyPicture {
+    let image: UIImage
+    let date: Date
+}
+
 @MainActor
 final class WebRtcController: NSObject, ObservableObject {
     private static let initSslOnce: Void = {
@@ -51,7 +63,15 @@ final class WebRtcController: NSObject, ObservableObject {
     private var videoChannel: RTCDataChannel?
     private var controlChannel: RTCDataChannel?
 
-    private let reassembler = H264StreamReassembler()
+    @Published private(set) var screen = RemoteScreenStatus()
+    @Published private(set) var reference: ReadOnlyPicture?
+    @Published private(set) var dismissRequest: String?
+    @Published private(set) var lockNotice: String?
+    private let feed = AuthenticatedVideoFeed()
+    private var monitorID = UUID()
+    private var wantsReference = false
+    private var foreground = false
+    private var touches: [Int32: (Double, Double)] = [:]
     private let videoQueue = DispatchQueue(label: "com.pocketlink.ios.video.ingest", qos: .userInteractive)
     private var dcAuthenticated = false
     private var pendingClientNonce: String = ""
@@ -121,7 +141,12 @@ final class WebRtcController: NSObject, ObservableObject {
         if sendBye, !sessionId.isEmpty {
             signaling?.sendBye(sessionId: sessionId, reason: "user_closed")
         }
+        signaling?.delegate = nil
         signaling?.disconnect()
+        sessionId = ""
+        pendingHostNonce = ""
+        pendingClientNonce = ""
+        cancelTouches()
         signaling = nil
         dcAuthenticated = false
         sessionRequested = false
@@ -132,16 +157,124 @@ final class WebRtcController: NSObject, ObservableObject {
         controlChannel = nil
         peerConnection?.close()
         peerConnection = nil
-        videoQueue.async { [reassembler] in
-            reassembler.reset()
+        screen = RemoteScreenStatus()
+        dismissRequest = nil
+        lockNotice = nil
+        toastBanner = nil
+        notifications.removeAll()
+        lastRemoteClipboard = ""
+        configureMonitor()
+        videoQueue.async { [feed, displayEngine] in
+            feed.channel = nil
+            feed.assembler = H264StreamReassembler()
+            displayEngine.flushAndAwaitKeyframe()
         }
         state = .idle
+    }
+
+    // MARK: - Android lock and local reference image
+
+    var acceptsInput: Bool {
+        dcAuthenticated && state == .streaming && foreground && screen.acceptsInput
+    }
+
+    func setPrivacy(foreground: Bool, reference: Bool) {
+        let changed = self.foreground != foreground || wantsReference != reference
+        self.foreground = foreground
+        wantsReference = reference
+        if !foreground { cancelTouches() }
+        guard changed else { return }
+        configureMonitor()
+        if foreground && dcAuthenticated {
+            displayEngine.flushAndAwaitKeyframe()
+            requestVideoReset()
+        }
+    }
+
+    private func configureMonitor() {
+        let enabled = foreground && dcAuthenticated && wantsReference
+        let id = UUID()
+        monitorID = id
+        reference = nil
+        if !wantsReference { screen.setBlack(false) }
+        videoQueue.async { [weak self, feed] in
+            feed.monitor?.reset()
+            feed.monitor = nil
+            guard enabled else { return }
+            let monitor = RemoteFrameMonitor()
+            monitor.onChange = { [weak self] black, image, date in
+                Task { @MainActor in
+                    guard let self, self.monitorID == id, self.dcAuthenticated,
+                          self.foreground, self.wantsReference else { return }
+                    if black { self.cancelTouches() }
+                    self.screen.setBlack(black)
+                    if black, let image, let date {
+                        self.reference = ReadOnlyPicture(image: image, date: date)
+                    } else {
+                        self.reference = nil
+                    }
+                }
+            }
+            feed.monitor = monitor
+        }
+    }
+
+    private func updateLock(_ value: String?) {
+        let old = screen.lock
+        let refresh = screen.updateLock(value)
+        guard old != screen.lock else { return }
+        cancelTouches()
+        dismissRequest = nil
+        lockNotice = nil
+        if refresh {
+            // No stale lock image or queued input is used as proof of unlock.
+            configureMonitor()
+            displayEngine.flushAndAwaitKeyframe()
+            requestVideoReset()
+            showToast("安卓已解锁，正在刷新画面")
+        }
+    }
+
+    func requestDismissal() async {
+        guard dcAuthenticated, screen.canRequestDismissal, dismissRequest == nil else { return }
+        let id = UUID().uuidString.lowercased()
+        dismissRequest = id
+        lockNotice = "请在 iPhone 上验证身份"
+        let verified = await ControlAccess.verify(reason: "确认向安卓系统申请收起锁屏")
+        guard dismissRequest == id else { return }
+        guard verified, !Task.isCancelled, dcAuthenticated, screen.canRequestDismissal else {
+            dismissRequest = nil
+            lockNotice = "验证未完成或锁屏状态已改变，未发送申请。"
+            return
+        }
+        lockNotice = "iPhone 已验证，正在等待安卓确认"
+        sendControlJson(["t": "dismiss_keyguard", "request": id])
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 7_000_000_000)
+            guard let self, self.dismissRequest == id else { return }
+            self.dismissRequest = nil
+            self.lockNotice = "尚未收到解锁确认，请检查安卓手机。"
+        }
+    }
+
+    private func cancelTouches() {
+        if let dc = controlChannel, dc.readyState == .open {
+            for (id, point) in touches {
+                let data = ControlFrameEncoder.encodeTouch(action: .cancel, pointerId: id,
+                    xNormalized: point.0, yNormalized: point.1)
+                dc.sendData(RTCDataBuffer(data: data, isBinary: true))
+            }
+        }
+        touches.removeAll()
     }
 
     // MARK: - Controls
 
     func sendTouch(action: TouchAction, pointerId: Int32, xNorm: Double, yNorm: Double) {
-        guard dcAuthenticated, let dc = controlChannel, dc.readyState == .open else { return }
+        guard acceptsInput, let dc = controlChannel, dc.readyState == .open else { return }
+        guard action == .down || touches[pointerId] != nil else { return }
+        if action == .up || action == .cancel { touches[pointerId] = nil }
+        else { touches[pointerId] = (xNorm, yNorm) }
         let bytes = ControlFrameEncoder.encodeTouch(
             action: action,
             pointerId: pointerId,
@@ -152,10 +285,12 @@ final class WebRtcController: NSObject, ObservableObject {
     }
 
     func sendKey(_ key: AndroidKeycode) {
+        guard acceptsInput else { return }
         sendControlJson(["t": "key", "keycode": key.rawValue, "action": "tap"])
     }
 
     func sendText(_ text: String, forcePaste: Bool = false) {
+        guard acceptsInput else { return }
         guard !text.isEmpty else { return }
         sendControlJson([
             "t": "text",
@@ -165,6 +300,7 @@ final class WebRtcController: NSObject, ObservableObject {
     }
 
     func sendClipboard(_ text: String, paste: Bool) {
+        guard acceptsInput else { return }
         guard !text.isEmpty else { return }
         sendControlJson([
             "t": "clip_set",
@@ -181,12 +317,14 @@ final class WebRtcController: NSObject, ObservableObject {
     }
 
     func togglePhysicalScreenPower() {
+        guard acceptsInput else { return }
         physicalScreenOff.toggle()
         sendControlJson(["t": "display_power", "on": !physicalScreenOff])
         showToast(physicalScreenOff ? "已开启息屏隐私模式（被控端屏幕熄灭）" : "已恢复被控端屏幕显示")
     }
 
     func rotateDevice() {
+        guard acceptsInput else { return }
         sendControlJson(["t": "rotate"])
     }
 
@@ -195,6 +333,7 @@ final class WebRtcController: NSObject, ObservableObject {
     }
 
     func applyQuality(_ preset: VideoQualityPreset) {
+        guard acceptsInput else { return }
         selectedQuality = preset
         sendControlJson([
             "t": "video_config",
@@ -230,6 +369,7 @@ final class WebRtcController: NSObject, ObservableObject {
 
         Task { @MainActor in
             let ice = await sig.fetchIceServers()
+            guard self.signaling === sig else { return }
             self.telemetry.turnEnabled = ice.turnEnabled
 
             let config = RTCConfiguration()
@@ -270,6 +410,7 @@ final class WebRtcController: NSObject, ObservableObject {
                         return
                     }
                     Task { @MainActor in
+                        guard self.peerConnection === pc else { return }
                         self.signaling?.sendEncryptedSignal(
                             sessionId: self.sessionId,
                             payload: ["kind": "offer", "sdp": sdp.sdp]
@@ -301,6 +442,7 @@ final class WebRtcController: NSObject, ObservableObject {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = obj["t"] as? String else { return }
 
+        guard dcAuthenticated || type == "auth_challenge" || type == "auth_ok" else { return }
         switch type {
         case "auth_challenge":
             guard let hostNonce = obj["nonce"] as? String,
@@ -327,16 +469,21 @@ final class WebRtcController: NSObject, ObservableObject {
                 secondNonce: pendingHostNonce
             )
             guard PairCrypto.constantTimeEquals(Data(serverMac.utf8), Data(expected.utf8)) else {
-                state = .error("端到端密钥校验失败")
                 disconnect(sendBye: true)
+                state = .error("端到端密钥校验失败")
                 return
             }
+            guard !dcAuthenticated, !pendingClientNonce.isEmpty else { return }
             dcAuthenticated = true
+            updateLock(obj["lockState"] as? String)
+            videoQueue.async { [feed, videoChannel] in feed.channel = videoChannel }
+            configureMonitor()
             if let w = obj["width"] as? Int, let h = obj["height"] as? Int, w > 0, h > 0 {
                 videoWidth = w
                 videoHeight = h
             }
             state = .streaming
+            requestVideoReset()
             requestDashboard()
             startTelemetryPing()
 
@@ -344,7 +491,19 @@ final class WebRtcController: NSObject, ObservableObject {
             guard dcAuthenticated else { return }
             DashboardStore.shared.receive(data, for: device.id)
 
+        case "dismiss_result":
+            guard let id = obj["request"] as? String, id == dismissRequest else { return }
+            dismissRequest = nil
+            updateLock(obj["lockState"] as? String)
+            guard screen.lock == .showing else { return }
+            switch obj["result"] as? String {
+            case "not_visible": lockNotice = "安卓端 PocketLink 不在前台，请在安卓手机上解锁。"
+            case "cancelled": lockNotice = "安卓已取消本次申请。"
+            default: lockNotice = "安卓尚未确认解锁，请查看手机。"
+            }
+
         case "clip_sync":
+            guard acceptsInput else { return }
             if let text = obj["text"] as? String, !text.isEmpty {
                 lastRemoteClipboard = text
                 if autoCopyRemoteClipboard {
@@ -374,6 +533,7 @@ final class WebRtcController: NSObject, ObservableObject {
             }
 
         case "pong":
+            updateLock(obj["lockState"] as? String)
             let sentTs = (obj["ts"] as? Int64) ?? 0
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             if sentTs > 0 {
@@ -449,8 +609,8 @@ extension WebRtcController: SignalingClientDelegate {
                 let mLine = Int32((payload["sdpMLineIndex"] as? Int) ?? 0)
                 pc.add(RTCIceCandidate(sdp: cand, sdpMLineIndex: mLine, sdpMid: mid)) { _ in }
             case "bye":
-                self.state = .error("被控端已结束会话")
                 self.disconnect(sendBye: false)
+                self.state = .error("被控端已结束会话")
             default:
                 break
             }
@@ -490,6 +650,7 @@ extension WebRtcController: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
 
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
         Task { @MainActor in
+            guard self.peerConnection === peerConnection else { return }
             if newState == .failed || newState == .disconnected {
                 self.state = .error("WebRTC 连接中断，请点击重连")
             }
@@ -498,6 +659,7 @@ extension WebRtcController: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
 
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
         Task { @MainActor in
+            guard self.peerConnection === peerConnection else { return }
             self.signaling?.sendEncryptedSignal(
                 sessionId: self.sessionId,
                 payload: [
@@ -517,10 +679,17 @@ extension WebRtcController: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
         let rawData = buffer.data
         if label == "video" {
             videoQueue.async { [weak self] in
-                guard let self, let frame = self.reassembler.ingestChunk(rawData) else { return }
+                guard let self, self.feed.channel === dataChannel,
+                      let frame = self.feed.assembler.ingestChunk(rawData) else { return }
+                self.feed.monitor?.ingest(frame, sps: self.feed.assembler.latestSps,
+                                          pps: self.feed.assembler.latestPps)
                 self.displayEngine.enqueue(frame: frame)
                 if frame.width > 0 && frame.height > 0 {
                     Task { @MainActor in
+                        guard self.videoChannel === dataChannel, self.dcAuthenticated else { return }
+                        if frame.isKeyFrame && !frame.avccData.isEmpty && self.screen.waitingForPicture {
+                            self.screen.receivedKeyframe()
+                        }
                         if self.videoWidth != frame.width || self.videoHeight != frame.height {
                             self.videoWidth = frame.width
                             self.videoHeight = frame.height
@@ -530,6 +699,7 @@ extension WebRtcController: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
             }
         } else if label == "control" {
             Task { @MainActor in
+                guard self.controlChannel === dataChannel else { return }
                 self.handleControlMessage(rawData)
             }
         }

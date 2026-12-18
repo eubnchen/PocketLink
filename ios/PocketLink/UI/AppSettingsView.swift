@@ -5,6 +5,9 @@ struct AppSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
 
+    @State private var verificationTask: Task<Void, Never>?
+    @State private var validationFailed = false
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -41,7 +44,8 @@ struct AppSettingsView: View {
                         Toggle("远控期间保持 iPhone 常亮", isOn: $settings.keepScreenAwake)
                         Toggle("按键触感震动反馈", isOn: $settings.hapticFeedbackEnabled)
                     }
-                    section("连接与安全特性", symbol: "lock.shield") {
+                    accessSettings
+                    section("连接与安全特性", symbol: "checkmark.shield") {
                         Label("不占用 iOS 系统 VPN，可与代理工具长期共存", systemImage: "network")
                         Label("同 Wi-Fi 自动局域网 P2P 直连，跨网回落 Cloudflare TURN", systemImage: "bolt.horizontal.circle")
                         Label("配对密钥仅存于本机 iOS 钥匙串，信令全程端到端加密", systemImage: "lock.shield")
@@ -61,6 +65,10 @@ struct AppSettingsView: View {
                 .frame(maxWidth: .infinity)
             }
             .background { DashboardBackdrop() }
+            .onDisappear {
+                verificationTask?.cancel()
+                verificationTask = nil
+            }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -85,6 +93,41 @@ struct AppSettingsView: View {
                 .environment(\.colorScheme, .light)
                 .padding(18)
                 .dashboardPaper()
+        }
+    }
+
+    private var accessSettings: some View {
+        section("远控与隐私", symbol: "lock.shield") {
+            Toggle(isOn: Binding(
+                get: { settings.requireBiometrics },
+                set: requestBiometricChange
+            )) {
+                Text("远控前验证\(ControlAccess.name)")
+            }
+            .disabled(verificationTask != nil)
+            if verificationTask != nil {
+                ProgressView("正在验证身份…").font(.caption)
+            } else if validationFailed {
+                Label("验证未完成，原设置保持不变。请检查本机的\(ControlAccess.name)设置后再试。", systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(Color(red: 0.61, green: 0.24, blue: 0.03))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            hint("仅验证这台 iPhone 的使用者。安卓手机仍由其系统决定是否解锁。开启和关闭此项都需要本机验证。")
+            Divider().overlay(Color.black.opacity(0.11))
+            Toggle("黑屏前画面参考", isOn: $settings.enableFrameReference)
+            hint("连接期间仅在内存中暂留约一秒前的可见画面缩略图。黑屏时可查看，30 秒后自动清除。旧画面无法点击，请勿据此输入密码或付款。")
+        }
+    }
+
+    private func requestBiometricChange(_ enabled: Bool) {
+        guard verificationTask == nil, enabled != settings.requireBiometrics else { return }
+        validationFailed = false
+        verificationTask = Task { @MainActor in
+            let success = await settings.setBiometricRequirement(enabled)
+            guard !Task.isCancelled else { return }
+            verificationTask = nil
+            validationFailed = !success
         }
     }
 
