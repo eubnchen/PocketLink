@@ -47,6 +47,8 @@ PocketLink/
 
 **升级前请检查签名。** Android 构建流程在没有固定签名时会生成临时密钥，不同构建的 APK 可能无法覆盖安装。卸载会清除本地数据和配对密钥，请先确认能重新配置。
 
+想保留旧版时，下载 `PocketLink-Android-Preview-APK` 中的 `PocketLink-Android-v1.2.0-preview.apk`。它以「PocketLink 体验版」独立安装，需要单独导入配置、激活并配对。测试时只开启一个版本的远控待机。
+
 ## iPhone 悬浮圆点
 
 | 手势 | 操作 |

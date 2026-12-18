@@ -63,6 +63,7 @@ android {
         targetSdk = 35
         versionCode = 3
         versionName = "1.2.0"
+        resValue("string", "launcher_label", "PocketLink")
 
         buildConfigField("String", "SCRCPY_VERSION", "\"$scrcpyVersion\"")
         buildConfigField("String", "SCRCPY_SERVER_SHA256", "\"$scrcpyServerSha256\"")
@@ -91,6 +92,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        // A separate, non-debuggable install keeps the existing device and pairing intact.
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview"
+            resValue("string", "launcher_label", "PocketLink 体验版")
+            matchingFallbacks += listOf("release")
         }
         debug {
             applicationIdSuffix = ".debug"

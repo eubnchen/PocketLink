@@ -69,3 +69,16 @@ jobs:
           name: PocketLink-Android-APK
           path: android/dist/PocketLink-Android-v1.2.0.apk
           retention-days: 30
+
+      - name: Build side-by-side APK for testing without removing an existing install
+        run: |
+          gradle assemblePreview --stacktrace
+          cp app/build/outputs/apk/preview/app-preview.apk dist/PocketLink-Android-v1.2.0-preview.apk
+          unzip -l dist/PocketLink-Android-v1.2.0-preview.apk | grep "assets/scrcpy-server.jar"
+
+      - name: Upload PocketLink Android preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketLink-Android-Preview-APK
+          path: android/dist/PocketLink-Android-v1.2.0-preview.apk
+          retention-days: 30
