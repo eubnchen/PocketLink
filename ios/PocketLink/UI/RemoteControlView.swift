@@ -5,6 +5,7 @@ import UIKit
 struct RemoteControlView: View {
     let device: PairedDevice
     @ObservedObject var settings: AppSettingsStore
+    let wakeOnEntry: Bool
     let onExit: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -28,10 +29,12 @@ struct RemoteControlView: View {
     init(
         device: PairedDevice,
         settings: AppSettingsStore,
+        wakeOnEntry: Bool,
         onExit: @escaping () -> Void
     ) {
         self.device = device
         self.settings = settings
+        self.wakeOnEntry = wakeOnEntry
         self.onExit = onExit
         _controller = StateObject(
             wrappedValue: WebRtcController(
@@ -218,18 +221,21 @@ struct RemoteControlView: View {
         guard phase == .active, accessTask == nil else { return }
         attempted = true
         if controller.state != .idle { controller.disconnect() }
-        admitted = !settings.requireBiometrics
+        admitted = !settings.requireBiometrics && !wakeOnEntry
         if admitted {
             controller.connect()
             return
         }
         accessTask = Task { @MainActor in
-            let accepted = await ControlAccess.verify(reason: "验证身份以连接 \(device.name)")
+            let reason = wakeOnEntry
+                ? "连接并唤醒 \(device.name)，仅在安卓已允许时收起系统锁屏"
+                : "验证身份以连接 \(device.name)"
+            let accepted = await ControlAccess.verify(reason: reason)
             guard !Task.isCancelled else { return }
             accessTask = nil
             guard accepted else { return }
             admitted = true
-            controller.connect()
+            controller.connect(verifiedWake: wakeOnEntry)
         }
     }
 
@@ -261,7 +267,7 @@ struct RemoteControlView: View {
         } else {
             hideControls()
             // The system biometric prompt itself can temporarily make the scene inactive.
-            if current == .background && settings.requireBiometrics {
+            if current == .background && (settings.requireBiometrics || wakeOnEntry) {
                 stopAccess()
             }
         }

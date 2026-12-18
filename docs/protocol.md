@@ -188,7 +188,7 @@ Android 将 `scrcpy-server v5.1` 的每个 H.264 访问单元（Annex-B）按单
 1. **DataChannel 二次鉴权（建链后首要消息，鉴权通过前 Host 拒绝一切输入注入）**：
    - Host → Client: `{"t":"auth_challenge","nonce":"<32 hex>"}`
    - Client → Host: `{"t":"auth_response","nonce":"<client 32 hex>","mac":"<base64url(HMAC-SHA256(dcAuthKey, hostNonce + '|' + clientNonce))>"}`
-   - Host → Client: `{"t":"auth_ok","mac":"<base64url(HMAC-SHA256(dcAuthKey, clientNonce + '|' + hostNonce))>","deviceName":"Redmi K90","width":1080,"height":2400,"lockState":"open"}`
+   - Host → Client: `{"t":"auth_ok","mac":"<base64url(HMAC-SHA256(dcAuthKey, clientNonce + '|' + hostNonce))>","deviceName":"Redmi K90","width":1080,"height":2400,"lockState":"open","screenOn":true"}`
 2. **系统按键**：`{"t":"key","keycode":4,"action":"tap"|"down"|"up","meta":0}`
 3. **中英文打字**：`{"t":"text","value":"你好世界"}`（含非 ASCII 时 Host 自动走 `scrcpy` `SET_CLIPBOARD(paste=true)`）
 4. **亮息屏控制**：`{"t":"wake"}`、`{"t":"display_power","on":false}`
@@ -208,9 +208,15 @@ Android 将 `scrcpy-server v5.1` 的每个 H.264 访问单元（Annex-B）按单
 
 10. **安卓锁屏状态与收起请求（v1.3.1，可选）**
     - 安卓在 `auth_ok` 和 `pong` 中发送 `lockState`。`auth_required` 表示安卓仍需要本机认证，`showing` 表示锁屏仍在显示但当前无需认证，`open` 表示锁屏已收起，`unknown` 表示状态未知。旧版安卓缺少此字段时沿用原有实时控制，不提供收起锁屏功能。明确返回 `unknown` 时暂停输入。`screenOn` 只反映交互状态，不能证明设备已解锁。
-    - 仅在 `showing` 状态下，iPhone 经单独的本机生物验证后，可通过已鉴权的控制通道发送 `{"t":"dismiss_keyguard","request":"<小写 UUID>"}`。安卓重新检查当前状态，仅在仍为 `showing` 时申请系统收起锁屏。请求不携带生物数据或锁屏凭据。
+    - 仅在 `showing` 状态下，iPhone 经本机生物验证后，可通过已鉴权的控制通道发送 `{"t":"dismiss_keyguard","request":"<小写 UUID>"}`。安卓重新检查当前状态，仅在仍为 `showing` 时申请系统收起锁屏。请求不携带生物数据或锁屏凭据。
     - 安卓响应示例为 `{"t":"dismiss_result","request":"<同一请求的 UUID>","result":"open","lockState":"open"}`。`result` 可为 `open`（已收起）、`local`（需本机认证）、`not_visible`（无法展示或系统拒绝）、`cancelled`（已取消）、`check`（需复查状态）或 `unknown`（未知）。不能将未收到响应视为成功。
     - 黑屏前画面参考由 iPhone 在本地处理，无额外协议消息。历史画面仅供查看，不能发送触控或输入。
+
+11. **连接时唤醒锁屏（v1.3.2，可选）**
+    - `auth_ok` 新增与 `pong` 同义的布尔字段 `screenOn`。缺失时不自动操作。
+    - 仅在本次连接通过 iPhone 本机生物验证且双方完成鉴权后，若手机已锁且熄屏，可发送一次 `{"t":"wake_keyguard","request":"<小写 UUID>"}`。安卓复查锁屏与亮屏状态，再决定是否仅唤醒屏幕。
+    - 安卓回复 `{"t":"wake_result","request":"<原 UUID>","lockState":"auth_required","screenOn":true}`。仅消费匹配的响应。初次握手或唤醒结果显示已亮屏且处于 `showing` 时，才可在本次验证后 15 秒内自动请求一次 `dismiss_keyguard`。已识别黑屏时不自动请求收起锁屏。安卓在执行时再次检查，只有确认 `open` 并恢复新画面后才允许普通输入。
+    - iPhone 离开前台、会话断开、请求超时或状态未知时放弃。之后的心跳不能触发自动唤醒。整个流程不包含凭据、文本或点击坐标。
 
 ---
 

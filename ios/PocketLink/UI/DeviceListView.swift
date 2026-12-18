@@ -11,7 +11,13 @@ struct DeviceListView: View {
     @State private var showSettings = false
     @State private var showDevices = false
     @State private var selectedID: String?
-    @State private var activeDevice: PairedDevice?
+    private struct Launch: Identifiable {
+        let device: PairedDevice
+        let wake: Bool
+        var id: String { device.id }
+    }
+
+    @State private var launch: Launch?
     @State private var renamingDevice: PairedDevice?
     @State private var renameDraft = ""
     @State private var removingDevice: PairedDevice?
@@ -81,9 +87,9 @@ struct DeviceListView: View {
             } message: { device in
                 Text("删除「\(device.name)」后，需要重新扫码才能连接。")
             }
-            .fullScreenCover(item: $activeDevice) { device in
-                RemoteControlView(device: device, settings: settings) {
-                    activeDevice = nil
+            .fullScreenCover(item: $launch) { request in
+                RemoteControlView(device: request.device, settings: settings, wakeOnEntry: request.wake) {
+                    launch = nil
                 }
             }
         }
@@ -146,21 +152,22 @@ struct DeviceListView: View {
     }
 
     private func connectRow(_ device: PairedDevice) -> some View {
-        HStack(spacing: 7) {
-            Button { activeDevice = device } label: {
+        let wake = settings.requireBiometrics && settings.wakeAfterBiometrics
+        return HStack(spacing: 7) {
+            Button { launch = Launch(device: device, wake: wake) } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(device.name)
                             .font(.headline.weight(.bold))
                             .lineLimit(2)
-                        Text("点击立即连接 · \(settings.defaultQuality.label)")
+                        Text((wake ? "\(ControlAccess.name) 连接并唤醒" : "点击立即连接") + " · " + settings.defaultQuality.label)
                             .font(.caption2)
                             .foregroundStyle(DashboardInk.graphite)
                             .lineLimit(2)
                             .minimumScaleFactor(0.79)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: "arrow.up.right")
+                    Image(systemName: wake ? (ControlAccess.name == "面容 ID" ? "faceid" : "lock.open") : "arrow.up.right")
                         .font(.system(size: 17, weight: .bold))
                         .frame(width: 61, height: 37)
                         .background(LinearGradient(
@@ -174,12 +181,17 @@ struct DeviceListView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("立即连接")
+            .accessibilityHint(wake ? "验证身份并唤醒安卓锁屏" : "立即连接")
             Menu {
                 Button {
-                    activeDevice = device
+                    launch = Launch(device: device, wake: true)
                 } label: {
-                    Label("立即连接", systemImage: "play.fill")
+                    Label("\(ControlAccess.name) 连接并唤醒", systemImage: ControlAccess.name == "面容 ID" ? "faceid" : "lock.open")
+                }
+                Button {
+                    launch = Launch(device: device, wake: false)
+                } label: {
+                    Label("仅连接，不自动唤醒", systemImage: "play.fill")
                 }
                 Button {
                     renameDraft = device.name

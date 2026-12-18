@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import com.pocketlink.host.activation.ActivationManager
@@ -28,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -100,6 +102,8 @@ class WebRtcHostSession(
     private val hostAuthNonce = PairCrypto.randomHex(16)
     private val clipboardSeq = AtomicLong(1L)
     private val lastDismissMs = AtomicLong(-10_000L)
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private val keyguardWake = KeyguardWake()
 
     @Volatile
     private var peerConnection: PeerConnection? = null
@@ -156,6 +160,7 @@ class WebRtcHostSession(
             override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
                 Log.i(TAG, "ICE state=$state")
+                if (state == PeerConnection.IceConnectionState.DISCONNECTED) keyguardWake.cancel()
                 if (state == PeerConnection.IceConnectionState.FAILED ||
                     state == PeerConnection.IceConnectionState.CLOSED
                 ) {
@@ -260,19 +265,23 @@ class WebRtcHostSession(
     }
 
     private fun attachControlChannel(dc: DataChannel) {
+        // Authentication and pending commands belong to a single channel per session.
+        if (closed.get() || controlChannel != null) return
         controlChannel = dc
         dc.registerObserver(object : DataChannel.Observer {
             override fun onBufferedAmountChange(previousAmount: Long) = Unit
             override fun onStateChange() {
-                Log.i(TAG, "control DC state=${dc.state()}")
-                if (dc.state() == DataChannel.State.OPEN) {
+                val state = dc.state()
+                Log.i(TAG, "control DC state=$state")
+                if (state == DataChannel.State.OPEN) {
                     sendControlJson(
                         JSONObject()
                             .put("t", "auth_challenge")
                             .put("nonce", hostAuthNonce)
                     )
-                } else if (dc.state() == DataChannel.State.CLOSED) {
-                    close("control_channel_closed")
+                } else if (state == DataChannel.State.CLOSING || state == DataChannel.State.CLOSED) {
+                    keyguardWake.cancel()
+                    if (state == DataChannel.State.CLOSED) close("control_channel_closed")
                 }
             }
 
@@ -353,6 +362,7 @@ class WebRtcHostSession(
                 sendControlJson(
                     JSONObject()
                         .put("t", "auth_ok")
+                        .put("screenOn", powerManager.isInteractive)
                         .put("lockState", ScreenGuard.state(context).wire)
                         .put("mac", serverMac)
                         .put("deviceName", deviceName)
@@ -380,6 +390,7 @@ class WebRtcHostSession(
         }
 
         when (type) {
+            "wake_keyguard" -> requestKeyguardWake(obj.opt("request") as? String ?: return)
             "dismiss_keyguard" -> {
                 if (closed.get()) return
                 val request = obj.optString("request")
@@ -434,11 +445,7 @@ class WebRtcHostSession(
             }
             "wake" -> {
                 if (writer == null) return
-                runCatching {
-                    writer.setDisplayPower(true)
-                    writer.injectKeycode(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_WAKEUP)
-                    writer.injectKeycode(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_WAKEUP)
-                }
+                runCatching { wakeScreen(writer) }
             }
             "display_power" -> {
                 if (writer == null) return
@@ -472,7 +479,6 @@ class WebRtcHostSession(
             "ping" -> {
                 val ts = obj.optLong("ts", 0L)
                 val (battery, charging) = readBatteryStatus()
-                val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
                 sendControlJson(
                     JSONObject()
                         .put("t", "pong")
@@ -482,9 +488,62 @@ class WebRtcHostSession(
                         .put("dropped", droppedCounter.get())
                         .put("battery", battery)
                         .put("charging", charging)
-                        .put("screenOn", pm.isInteractive)
+                        .put("screenOn", powerManager.isInteractive)
                         .put("lockState", ScreenGuard.state(context).wire)
                 )
+            }
+        }
+    }
+
+    private fun wakeScreen(writer: ScrcpyControlWriter) {
+        writer.setDisplayPower(true)
+        writer.injectKeycode(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_WAKEUP)
+        writer.injectKeycode(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_WAKEUP)
+    }
+
+    private fun requestKeyguardWake(request: String) {
+        val channel = controlChannel ?: return
+        if (closed.get() || !keyguardWake.claim(request)) return
+        val started = SystemClock.elapsedRealtime()
+        val initial = ScreenGuard.state(context)
+        val wasOn = powerManager.isInteractive
+
+        scope.launch {
+            fun activeSession() = isActive && !closed.get() && !keyguardWake.cancelled &&
+                dcAuthenticated.get() && channel === controlChannel
+
+            fun connected() = activeSession() && channel.state() == DataChannel.State.OPEN
+
+            fun eligible() = !wasOn && keyguardWake.canWake(
+                initial, ScreenGuard.state(context), powerManager.isInteractive,
+                SystemClock.elapsedRealtime() - started
+            )
+
+            // auth_ok can arrive before scrcpy is ready. Never queue work past a lock change.
+            while (connected() && eligible()) {
+                val writer = controlWriter
+                if (writer == null) {
+                    delay(50L)
+                    continue
+                }
+                val sent = synchronized(writer) {
+                    // Avoid calling WebRTC while holding the writer lock used by its callbacks.
+                    eligible() && activeSession() && writer === controlWriter &&
+                        runCatching { wakeScreen(writer) }.isSuccess
+                }
+                if (sent) {
+                    // Android reports the new interactive state asynchronously.
+                    val deadline = SystemClock.elapsedRealtime() + 1_500L
+                    while (connected() && !powerManager.isInteractive &&
+                        SystemClock.elapsedRealtime() < deadline) delay(50L)
+                }
+                break
+            }
+            if (connected()) {
+                sendControlJson(JSONObject()
+                    .put("t", "wake_result").put("request", request)
+                    .put("screenOn", powerManager.isInteractive)
+                    .put("lockState", ScreenGuard.state(context).wire))
             }
         }
     }
@@ -704,6 +763,7 @@ class WebRtcHostSession(
 
     fun close(reason: String) {
         if (!closed.compareAndSet(false, true)) return
+        keyguardWake.cancel()
         HostDashboard.stopped(usageToken)
         NotificationRingBuffer.removeListener(notifListener)
         stopScrcpyInternal()
@@ -737,5 +797,26 @@ private open class SimpleSdpObserver(
     override fun onSetFailure(err: String?) {
         Log.e("PocketLinkSdp", "$label set failure: $err")
         onSetDone(false)
+    }
+}
+
+/** One authenticated wake per session. A lost connection invalidates it even if ICE recovers. */
+internal class KeyguardWake {
+    private val used = AtomicBoolean(false)
+    @Volatile var cancelled = false
+        private set
+
+    fun cancel() { cancelled = true }
+
+    fun claim(request: String): Boolean =
+        !cancelled && request.length == 36 && requestId.matches(request) &&
+            used.compareAndSet(false, true)
+
+    fun canWake(initial: LockState, current: LockState, screenOn: Boolean, ageMs: Long): Boolean =
+        used.get() && !cancelled && !screenOn && ageMs in 0L until 3_000L &&
+            current == initial && (current == LockState.SHOWING || current == LockState.AUTH_REQUIRED)
+
+    private companion object {
+        val requestId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     }
 }

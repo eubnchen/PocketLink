@@ -9,6 +9,7 @@ struct RemoteProtectionView: View {
     @State private var requesting: Task<Void, Never>?
 
     private var title: String {
+        if controller.waking { return "正在唤醒安卓手机" }
         switch controller.screen.lock {
         case .authenticationRequired: return "安卓手机需要本机解锁"
         case .showing: return "安卓仍显示锁屏"
@@ -18,6 +19,8 @@ struct RemoteProtectionView: View {
     }
 
     private var detail: String {
+        if controller.waking { return "正在等待安卓确认亮屏和锁屏状态。" }
+        if controller.dismissRequest != nil { return "安卓系统确认解锁后，实时画面将自动恢复。" }
         switch controller.screen.lock {
         case .authenticationRequired:
             return "请在安卓手机上完成系统验证。解锁后会自动刷新，iPhone 不会保存或发送锁屏密码。"
@@ -69,12 +72,11 @@ struct RemoteProtectionView: View {
                         if let notice = controller.lockNotice ?? controller.toastBanner {
                             Text(notice).font(.footnote).foregroundStyle(.cyan)
                         }
-                        if controller.screen.canRequestDismissal {
+                        if !controller.waking && controller.screen.canRequestDismissal && controller.dismissRequest == nil {
                             Button("用\(ControlAccess.name)申请收起锁屏") {
                                 requesting = Task { await controller.requestDismissal() }
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(controller.dismissRequest != nil)
                         }
                         if controller.reference != nil {
                             Button("查看黑屏前画面 · 只读") { showPicture = true }
@@ -85,6 +87,7 @@ struct RemoteProtectionView: View {
                         }
                         HStack {
                             Button("亮屏唤醒") { controller.wakeDevice() }
+                                .disabled(controller.waking || controller.dismissRequest != nil)
                             Button("刷新画面") {
                                 controller.displayEngine.flushAndAwaitKeyframe()
                                 controller.requestVideoReset()

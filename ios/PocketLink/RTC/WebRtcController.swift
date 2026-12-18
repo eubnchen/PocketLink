@@ -67,6 +67,8 @@ final class WebRtcController: NSObject, ObservableObject {
     @Published private(set) var reference: ReadOnlyPicture?
     @Published private(set) var dismissRequest: String?
     @Published private(set) var lockNotice: String?
+    @Published private(set) var waking = false
+    private var connectionWake = ConnectionWake()
     private let feed = AuthenticatedVideoFeed()
     private var monitorID = UUID()
     private var wantsReference = false
@@ -116,8 +118,9 @@ final class WebRtcController: NSObject, ObservableObject {
         }
     }
 
-    func connect() {
+    func connect(verifiedWake: Bool = false) {
         disconnect(sendBye: false)
+        if verifiedWake { connectionWake.authorize(at: ProcessInfo.processInfo.systemUptime) }
         do {
             let derived = try device.deriveKeys()
             self.keys = derived
@@ -158,6 +161,7 @@ final class WebRtcController: NSObject, ObservableObject {
         peerConnection?.close()
         peerConnection = nil
         screen = RemoteScreenStatus()
+        cancelConnectionWake()
         dismissRequest = nil
         lockNotice = nil
         toastBanner = nil
@@ -182,7 +186,10 @@ final class WebRtcController: NSObject, ObservableObject {
         let changed = self.foreground != foreground || wantsReference != reference
         self.foreground = foreground
         wantsReference = reference
-        if !foreground { cancelTouches() }
+        if !foreground {
+            cancelTouches()
+            cancelConnectionWake()
+        }
         guard changed else { return }
         configureMonitor()
         if foreground && dcAuthenticated {
@@ -223,6 +230,7 @@ final class WebRtcController: NSObject, ObservableObject {
         let old = screen.lock
         let refresh = screen.updateLock(value)
         guard old != screen.lock else { return }
+        if screen.lock == .open || screen.lock == .unknown { cancelConnectionWake() }
         cancelTouches()
         dismissRequest = nil
         lockNotice = nil
@@ -235,8 +243,53 @@ final class WebRtcController: NSObject, ObservableObject {
         }
     }
 
+    private func handleConnectionWake(_ packet: [String: Any], response: String? = nil) {
+        guard connectionWake.pending else { return }
+        guard foreground, dcAuthenticated, state == .streaming, dismissRequest == nil else {
+            cancelConnectionWake()
+            return
+        }
+        let on = packet["screenOn"] as? Bool
+        let lock = (packet["lockState"] as? String).flatMap(RemoteScreenStatus.Lock.init(rawValue:))
+        let action = connectionWake.advance(lock: lock, screenOn: on, black: screen.black,
+                                            at: ProcessInfo.processInfo.systemUptime, response: response)
+        switch action {
+        case .wake(let request):
+            let id = request.uuidString.lowercased()
+            waking = true
+            lockNotice = "iPhone 已验证，正在唤醒安卓手机…"
+            sendControlJson(["t": "wake_keyguard", "request": id])
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                guard let self, self.connectionWake.matches(id) else { return }
+                self.cancelConnectionWake()
+                self.lockNotice = "还没有收到亮屏确认，可手动唤醒。"
+            }
+        case .dismiss:
+            waking = false
+            guard screen.canRequestDismissal else { return }
+            submitDismissal(UUID().uuidString.lowercased())
+        case nil:
+            waking = false
+            if on == false, lock == .showing || lock == .authenticationRequired {
+                lockNotice = "未确认亮屏，可手动唤醒。"
+            } else if on == true, lock == .authenticationRequired {
+                lockNotice = "已亮屏，安卓仍要求本机验证。"
+            } else if response != nil {
+                lockNotice = nil
+            }
+        }
+    }
+
+    private func cancelConnectionWake() {
+        if waking { lockNotice = nil }
+        waking = false
+        connectionWake.cancel()
+    }
+
     func requestDismissal() async {
-        guard dcAuthenticated, screen.canRequestDismissal, dismissRequest == nil else { return }
+        guard dcAuthenticated, !waking, screen.canRequestDismissal, dismissRequest == nil else { return }
+        cancelConnectionWake()
         let id = UUID().uuidString.lowercased()
         dismissRequest = id
         lockNotice = "请在 iPhone 上验证身份"
@@ -247,6 +300,11 @@ final class WebRtcController: NSObject, ObservableObject {
             lockNotice = "验证未完成或锁屏状态已改变，未发送申请。"
             return
         }
+        submitDismissal(id)
+    }
+
+    private func submitDismissal(_ id: String) {
+        dismissRequest = id
         lockNotice = "iPhone 已验证，正在等待安卓确认"
         sendControlJson(["t": "dismiss_keyguard", "request": id])
         Task { @MainActor [weak self] in
@@ -311,6 +369,7 @@ final class WebRtcController: NSObject, ObservableObject {
     }
 
     func wakeDevice() {
+        cancelConnectionWake()
         physicalScreenOff = false
         sendControlJson(["t": "wake"])
         showToast("已发送亮屏唤醒")
@@ -483,6 +542,8 @@ final class WebRtcController: NSObject, ObservableObject {
                 videoHeight = h
             }
             state = .streaming
+            if let on = obj["screenOn"] as? Bool { telemetry.screenOn = on }
+            handleConnectionWake(obj)
             requestVideoReset()
             requestDashboard()
             startTelemetryPing()
@@ -490,6 +551,12 @@ final class WebRtcController: NSObject, ObservableObject {
         case "dashboard":
             guard dcAuthenticated else { return }
             DashboardStore.shared.receive(data, for: device.id)
+
+        case "wake_result":
+            guard let id = obj["request"] as? String, connectionWake.matches(id) else { return }
+            if let on = obj["screenOn"] as? Bool { telemetry.screenOn = on }
+            updateLock(obj["lockState"] as? String)
+            handleConnectionWake(obj, response: id)
 
         case "dismiss_result":
             guard let id = obj["request"] as? String, id == dismissRequest else { return }

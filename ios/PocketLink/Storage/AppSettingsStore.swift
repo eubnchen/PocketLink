@@ -36,6 +36,9 @@ final class AppSettingsStore: ObservableObject {
     @AppStorage("pl_require_biometrics") private(set) var requireBiometrics: Bool = false {
         didSet { objectWillChange.send() }
     }
+    @AppStorage("pl_wake_after_biometrics") var wakeAfterBiometrics: Bool = false {
+        didSet { objectWillChange.send() }
+    }
     @AppStorage("pl_frame_reference") var enableFrameReference: Bool = false {
         didSet { objectWillChange.send() }
     }
@@ -46,6 +49,7 @@ final class AppSettingsStore: ObservableObject {
         let action = enabled ? "开启" : "关闭"
         let accepted = await ControlAccess.verify(reason: "验证身份以\(action)远控前的本机验证")
         guard accepted, !Task.isCancelled else { return false }
+        if !enabled { wakeAfterBiometrics = false }
         requireBiometrics = enabled
         return true
     }

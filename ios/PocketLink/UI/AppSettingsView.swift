@@ -113,7 +113,13 @@ struct AppSettingsView: View {
                     .foregroundStyle(Color(red: 0.61, green: 0.24, blue: 0.03))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            hint("仅验证这台 iPhone 的使用者。安卓手机仍由其系统决定是否解锁。开启和关闭此项都需要本机验证。")
+            hint("开启后，进入远控或从后台恢复连接时需在 iPhone 上验证身份。")
+            if settings.requireBiometrics {
+                Toggle("验证后自动唤醒锁屏", isOn: $settings.wakeAfterBiometrics)
+                hint("连接时只验证一次。安卓已允许解锁时会自动收起锁屏。若仍需 PIN，请在安卓本机验证。此功能不输入密码，也不会处理支付页面。")
+            } else {
+                hint("也可在设备卡片的「…」中选择仅本次验证并唤醒。")
+            }
             Divider().overlay(Color.black.opacity(0.11))
             Toggle("黑屏前画面参考", isOn: $settings.enableFrameReference)
             hint("连接期间仅在内存中暂留约一秒前的可见画面缩略图。黑屏时可查看，30 秒后自动清除。旧画面无法点击，请勿据此输入密码或付款。")
