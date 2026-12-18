@@ -2,83 +2,104 @@ name: Android APK Build
 
 on:
   push:
-    paths:
-      - "android/**"
-      - ".github/workflows/android-apk.yml"
+    paths: ["android/**", ".github/workflows/android-apk.yml"]
   pull_request:
-    paths:
-      - "android/**"
-      - ".github/workflows/android-apk.yml"
+    paths: ["android/**", ".github/workflows/android-apk.yml"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: android
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-
-      - name: Set up Gradle 8.11.1
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-
-      - name: Run unit tests (crypto, scrcpy v5.1 wire codec, chunker)
-        run: gradle testDebugUnitTest --stacktrace
-
-      - name: Prepare signing keystore (uses secret or auto-generates fallback keystore)
-        run: |
-          if [ -z "${ANDROID_KEYSTORE_PATH:-}" ]; then
-            keytool -genkeypair -v \
-              -keystore "$PWD/pocketlink-ci.jks" \
-              -storetype PKCS12 \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -alias pocketlink \
-              -storepass pocketlink123 \
-              -keypass pocketlink123 \
-              -dname "CN=PocketLink, O=PocketLink, C=US"
-            echo "ANDROID_KEYSTORE_PATH=$PWD/pocketlink-ci.jks" >> "$GITHUB_ENV"
-            echo "ANDROID_KEYSTORE_PASSWORD=pocketlink123" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_ALIAS=pocketlink" >> "$GITHUB_ENV"
-            echo "ANDROID_KEY_PASSWORD=pocketlink123" >> "$GITHUB_ENV"
-          fi
-
-      - name: Build Release APK (embeds SHA-256 verified scrcpy-server v5.1)
-        run: gradle assembleRelease --stacktrace
-
-      - name: Package PocketLink Release APK and verify scrcpy-server.jar
-        run: |
-          mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/PocketLink-Android-v1.2.0.apk
-          unzip -l dist/PocketLink-Android-v1.2.0.apk | grep "assets/scrcpy-server.jar"
-          ls -lh dist/
-
-      - name: Upload PocketLink Android APK
+      - name: Run unit tests and build unsigned APKs
+        working-directory: android
+        run: gradle testDebugUnitTest assembleRelease assemblePreview --stacktrace
+      - name: Pass unsigned APKs to the isolated signing job
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/build/pocketlink-v1.2.0')
         uses: actions/upload-artifact@v4
+        with:
+          name: ci-unsigned-not-installable
+          path: |
+            android/app/build/outputs/apk/release/app-release-unsigned.apk
+            android/app/build/outputs/apk/preview/app-preview-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  sign:
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/build/pocketlink-v1.2.0')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            android/sign-apk.sh
+            android/signing-cert.sha256
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-unsigned-not-installable
+          path: input
+      - name: Check unsigned inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$tools/apksigner"
+          echo "$tools" >> "$GITHUB_PATH"
+          for variant in release preview; do
+            apk="input/$variant/app-$variant-unsigned.apk"
+            test -s "$apk"
+            unzip -p "$apk" assets/scrcpy-server.jar | sha256sum | grep '^7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739 '
+          done
+      - name: Sign and verify both APKs with the pinned PocketLink certificate
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POCKETLINK_ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_SIGNING_PASSWORD: ${{ secrets.POCKETLINK_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          : "${KEYSTORE_BASE64:?Missing PocketLink Android keystore}"
+          : "${ANDROID_SIGNING_PASSWORD:?Missing PocketLink signing password}"
+          keydir=$(mktemp -d "$RUNNER_TEMP/pl-sign.XXXXXXXX")
+          export ANDROID_SIGNING_KEYSTORE="$keydir/release.p12"
+          trap 'rm -f "$ANDROID_SIGNING_KEYSTORE"; rmdir "$keydir"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_SIGNING_KEYSTORE"
+          unset KEYSTORE_BASE64
+          bash android/sign-apk.sh release input/release/app-release-unsigned.apk dist/PocketLink-Android-v1.2.1.apk
+          bash android/sign-apk.sh preview input/preview/app-preview-unsigned.apk dist/PocketLink-Android-v1.2.1-preview.apk
+      - uses: actions/upload-artifact@v4
         with:
           name: PocketLink-Android-APK
-          path: android/dist/PocketLink-Android-v1.2.0.apk
+          path: dist/PocketLink-Android-v1.2.1.apk
+          if-no-files-found: error
           retention-days: 30
-
-      - name: Build side-by-side APK for testing without removing an existing install
-        run: |
-          gradle assemblePreview --stacktrace
-          cp app/build/outputs/apk/preview/app-preview.apk dist/PocketLink-Android-v1.2.0-preview.apk
-          unzip -l dist/PocketLink-Android-v1.2.0-preview.apk | grep "assets/scrcpy-server.jar"
-
-      - name: Upload PocketLink Android preview APK
-        uses: actions/upload-artifact@v4
+          overwrite: true
+      - uses: actions/upload-artifact@v4
         with:
           name: PocketLink-Android-Preview-APK
-          path: android/dist/PocketLink-Android-v1.2.0-preview.apk
+          path: dist/PocketLink-Android-v1.2.1-preview.apk
+          if-no-files-found: error
           retention-days: 30
+          overwrite: true

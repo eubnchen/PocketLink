@@ -41,13 +41,13 @@ PocketLink/
    npx wrangler secret put CF_TURN_API_TOKEN
    npx wrangler deploy
    ```
-2. 从 GitHub Actions 的 `PocketLink-Android-APK` 下载 `PocketLink-Android-v1.2.0.apk`，按[安卓四步引导](docs/hyperos-setup.md)操作。先用安卓手机扫描 Worker 配置码或填写网址与口令，再从无线调试和 Shizuku 中任选一种激活方式。完成后台设置后打开设备配对码。
+2. 从 GitHub Actions 的 `PocketLink-Android-APK` 下载 `PocketLink-Android-v1.2.1.apk`，按[安卓四步引导](docs/hyperos-setup.md)操作。先用安卓手机扫描 Worker 配置码或填写网址与口令，再从无线调试和 Shizuku 中任选一种激活方式。完成后台设置后打开设备配对码。
 3. 从 `PocketLink-iOS-Unsigned-IPA` 下载 `PocketLink-iOS-v1.2.0-unsigned.ipa`，按[签名说明](docs/lcsign-ios.md)签名安装到 iPhone。
 4. 等安卓端信令在线，用 iPhone 扫安卓端显示的设备配对码。安卓端更改 Worker 网址或口令后，iPhone 需要重新扫码。
 
-**升级前请检查签名。** Android 构建流程在没有固定签名时会生成临时密钥，不同构建的 APK 可能无法覆盖安装。卸载会清除本地数据和配对密钥，请先确认能重新配置。
+**安卓升级** 从 v1.2.1 起，正式版和体验版各自支持固定签名更新。旧临时签名的安装包无法直接覆盖。请保留可用的旧版，先在另一个包名下完成新配置。后续更新时请选择同一版本类型。详见[安卓签名与升级](docs/android-signing.md)。
 
-想保留旧版时，下载 `PocketLink-Android-Preview-APK` 中的 `PocketLink-Android-v1.2.0-preview.apk`。它以「PocketLink 体验版」独立安装，需要单独导入配置、激活并配对。测试时只开启一个版本的远控待机。
+想保留旧版时，下载 `PocketLink-Android-Preview-APK` 中的 `PocketLink-Android-v1.2.1-preview.apk`。它以「PocketLink 体验版」独立安装，需要单独导入配置、激活并配对。测试时只开启一个版本的远控待机。
 
 ## iPhone 悬浮圆点
 

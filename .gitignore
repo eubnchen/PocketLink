@@ -17,8 +17,6 @@ android/build/
 android/app/build/
 android/dist/
 android/local.properties
-android/*.jks
-android/*.keystore
 android/app/src/main/assets/scrcpy-server.jar
 
 # iOS / Xcode
@@ -31,3 +29,12 @@ ios/Payload/
 ios/*.ipa
 ios/PocketLinkCore/.build/
 ios/PocketLinkCore/.swiftpm/
+
+# Never commit Android signing keys or local signing credentials
+*.jks
+*.keystore
+*.p12
+*.pkcs12
+*.pfx
+android/key.properties
+android/keystore.properties
