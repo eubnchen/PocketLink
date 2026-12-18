@@ -17,10 +17,6 @@ struct RemoteControlView: View {
     @State private var showSettings = false
     @FocusState private var textInputFocused: Bool
 
-    // Draggable floating assistive ball position (edge-snapping)
-    @State private var ballPosition: CGPoint? = nil
-    @State private var dragStartPosition: CGPoint? = nil
-
     init(
         device: PairedDevice,
         settings: AppSettingsStore,
@@ -97,7 +93,21 @@ struct RemoteControlView: View {
                         .transition(.opacity)
                     }
 
-                    Spacer()
+                    if settings.hudStyle == .floatingBall {
+                        FloatingRemoteButton(
+                            connected: controller.state == .streaming,
+                            hasNotifications: !controller.notifications.isEmpty,
+                            haptics: settings.hapticFeedbackEnabled,
+                            home: { navigateFromBall(.home) },
+                            recents: { navigateFromBall(.recents) },
+                            menu: {
+                                textInputFocused = false
+                                showFloatingMenu = true
+                            }
+                        )
+                    } else {
+                        Spacer()
+                    }
 
                     if showTextBar {
                         chineseInputBar
@@ -109,11 +119,7 @@ struct RemoteControlView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-
-                // Draggable floating assistive ball (default clean unobstructed mode)
-                if settings.hudStyle == .floatingBall {
-                    floatingAssistiveBall(in: geo.size)
-                }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
         }
         .preferredColorScheme(.dark)
@@ -151,57 +157,12 @@ struct RemoteControlView: View {
         }
     }
 
-    // MARK: - Draggable Edge-Snapping Floating Ball
+    // MARK: - Floating controls
 
-    private func floatingAssistiveBall(in size: CGSize) -> some View {
-        let defaultPos = CGPoint(x: max(size.width - 34, 40), y: size.height * 0.62)
-        let currentPos = ballPosition ?? defaultPos
-
-        return ZStack(alignment: .topTrailing) {
-            ZStack {
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .frame(width: 48, height: 48)
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white.opacity(0.32), lineWidth: 1.5)
-                    )
-                Circle()
-                    .fill(Color.white.opacity(0.85))
-                    .frame(width: 18, height: 18)
-            }
-            .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 3)
-
-            if !controller.notifications.isEmpty {
-                Circle()
-                    .fill(Color.red)
-                    .frame(width: 11, height: 11)
-                    .offset(x: -2, y: 2)
-            }
-        }
-        .position(currentPos)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 4)
-                .onChanged { value in
-                    let origin = dragStartPosition ?? currentPos
-                    if dragStartPosition == nil { dragStartPosition = origin }
-                    let nx = min(max(origin.x + value.translation.width, 28), size.width - 28)
-                    let ny = min(max(origin.y + value.translation.height, 64), size.height - 64)
-                    ballPosition = CGPoint(x: nx, y: ny)
-                }
-                .onEnded { _ in
-                    defer { dragStartPosition = nil }
-                    guard let pos = ballPosition else { return }
-                    let snapX: CGFloat = (pos.x < size.width / 2) ? 32 : (size.width - 32)
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
-                        ballPosition = CGPoint(x: snapX, y: pos.y)
-                    }
-                }
-        )
-        .onTapGesture {
-            triggerHaptic()
-            showFloatingMenu = true
-        }
+    private func navigateFromBall(_ key: AndroidKeycode) {
+        textInputFocused = false
+        showTextBar = false
+        controller.sendKey(key)
     }
 
     private var floatingControlSheet: some View {

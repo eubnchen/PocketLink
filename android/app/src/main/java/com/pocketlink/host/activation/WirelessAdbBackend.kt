@@ -167,7 +167,7 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
         }
         pairingMdns = mdns
         mdns.start()
-        _lastPairingResult.value = "正在监听无线调试配对服务…请去开发者选项点击「使用配对码配对设备」"
+        _lastPairingResult.value = "保持配对弹窗打开，下拉通知栏，展开 PocketLink 通知并输入 6 位配对码。"
     }
 
     fun stopPairingDiscovery() {
@@ -180,29 +180,54 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
 
     suspend fun pairWithCode(port: Int, pairingCode: String): Result<Unit> =
         withContext(Dispatchers.IO) {
-            val cleanCode = pairingCode.filter { it.isDigit() }
-            if (cleanCode.length != 6) {
-                return@withContext Result.failure(IllegalArgumentException("配对码必须为 6 位数字"))
+            val code = pairingCode.trim()
+            val message = when {
+                code.length != 6 || !code.all { it in '0'..'9' } ->
+                    "请输入配对弹窗里的 6 位数字"
+                port !in 1..65535 -> "请使用配对弹窗里的端口"
+                else -> null
             }
-            runCatching {
-                val ok = adb().pair("127.0.0.1", port, cleanCode)
-                if (!ok) {
-                    throw IOException("无线调试配对失败，请确认 6 位配对码与端口正确")
+            if (message != null) {
+                _lastPairingResult.value = message
+                return@withContext Result.failure(IllegalArgumentException(message))
+            }
+            val paired = try {
+                adb().pair("127.0.0.1", port, code)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val hint = if (error is java.net.ConnectException ||
+                    error.message.orEmpty().contains("ECONNREFUSED")) {
+                    "配对端口已关闭。重新打开配对弹窗，保持弹窗打开，从通知栏输入新码。"
+                } else {
+                    "配对失败。请重新获取配对码，再下拉通知栏输入新的 6 位数字。"
                 }
-                _lastPairingResult.value = "配对成功！正在尝试建立无线调试连接…"
-                stopPairingDiscovery()
-                connectTls()
-                Unit
-            }.onFailure { err ->
-                _lastPairingResult.value = "配对失败：${err.message}"
+                _lastPairingResult.value = hint
+                return@withContext Result.failure(IOException(hint, error))
             }
+            if (!paired) {
+                val hint = "配对失败，请核对配对弹窗里的端口和 6 位配对码"
+                _lastPairingResult.value = hint
+                return@withContext Result.failure(IOException(hint))
+            }
+            _lastPairingResult.value = "配对成功，正在连接无线调试…"
+            stopPairingDiscovery()
+            if (!connectTls()) {
+                val hint = "已配对，尚未连接。请保持 Wi-Fi 和无线调试开启，再点「检测状态」。"
+                _lastPairingResult.value = hint
+                return@withContext Result.failure(IOException(hint))
+            }
+            Result.success(Unit)
         }
 
     internal fun handleDirectReplyCode(code: String) {
         val port = _discoveredPairingPort.value ?: return
         scope.launch {
             val res = pairWithCode(port, code)
-            val msg = if (res.isSuccess) "无线调试配对并连接成功！" else "配对失败：${res.exceptionOrNull()?.message}"
+            if (res.isFailure && _discoveredPairingPort.value == port) {
+                postPairingDirectReplyNotification(port, _lastPairingResult.value)
+                return@launch
+            }
+            val msg = if (res.isSuccess) "无线调试配对并连接成功！" else _lastPairingResult.value
             postPairingResultNotification(msg)
         }
     }
@@ -210,15 +235,13 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
     suspend fun connectTls(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val mgr = adb()
-            if (mgr.isConnected) return@runCatching true
-            val connected = mgr.connectTls(context, 10_000L)
+            val connected = mgr.isConnected || mgr.connectTls(context, 10_000L)
             if (connected) {
                 _lastPairingResult.value = "无线调试已就绪"
             }
             connected
         }.getOrElse { err ->
             Log.w(TAG, "connectTls error: ${err.message}")
-            _lastPairingResult.value = "连接失败：${err.message}"
             false
         }
     }
@@ -336,7 +359,8 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
         nm.createNotificationChannel(channel)
     }
 
-    private fun postPairingDirectReplyNotification(port: Int) {
+    private fun postPairingDirectReplyNotification(port: Int, hint: String? = null) {
+        val instructions = hint ?: "保持系统弹窗打开，点「输入配对码」，填 6 位数字后按箭头发送。"
         val remoteInput = RemoteInput.Builder(KEY_PAIRING_CODE)
             .setLabel("输入 6 位配对码")
             .build()
@@ -357,8 +381,9 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
 
         val notif = NotificationCompat.Builder(context, PAIRING_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("发现无线调试配对端口 $port")
-            .setContentText("点击下方「输入配对码」直接填入 6 位数字即可完成激活")
+            .setContentTitle("在这里输入 6 位配对码 · 端口 $port")
+            .setContentText(instructions)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(instructions))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(action)
             .setOngoing(true)
@@ -373,6 +398,7 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("PocketLink 无线调试")
             .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
             .build()
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

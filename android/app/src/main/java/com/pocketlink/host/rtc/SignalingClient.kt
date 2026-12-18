@@ -30,43 +30,6 @@ data class IceFetchResult(
     val iceServers: List<PeerConnection.IceServer>
 )
 
-data class SignalingHealthInfo(
-    val ok: Boolean,
-    val passcodeRequired: Boolean,
-    val turnConfigured: Boolean
-)
-
-object SignalingHealthChecker {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
-    suspend fun check(rawBaseUrl: String): Result<SignalingHealthInfo> = withContext(Dispatchers.IO) {
-        runCatching {
-            val clean = rawBaseUrl.trim().trimEnd('/')
-            require(clean.startsWith("https://") || clean.startsWith("http://")) {
-                "请输入以 https:// 开头的完整地址"
-            }
-            val req = Request.Builder().url("$clean/health").get().build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IOException("服务器返回 HTTP ${resp.code}")
-                }
-                val json = JSONObject(resp.body?.string().orEmpty())
-                if (!json.optBoolean("ok", false)) {
-                    throw IOException("响应格式不匹配 PocketLink 信令服务")
-                }
-                SignalingHealthInfo(
-                    ok = true,
-                    passcodeRequired = json.optBoolean("passcodeRequired", false),
-                    turnConfigured = json.optBoolean("turnConfigured", false)
-                )
-            }
-        }
-    }
-}
-
 interface SignalingCallbacks {
     fun onConnectionStateChanged(connected: Boolean, message: String)
     fun onPeerState(hostOnline: Boolean, clientOnline: Boolean)
@@ -90,6 +53,7 @@ class SignalingClient(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
         .build()
 
     private val stopped = AtomicBoolean(false)
@@ -108,29 +72,6 @@ class SignalingClient(
             base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
             base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
             else -> "wss://$base"
-        }
-    }
-
-    private fun applyAuthHeaders(builder: Request.Builder, action: String, includeBind: Boolean) {
-        val ts = System.currentTimeMillis() / 1000L
-        val nonce = PairCrypto.randomHex(16)
-        val sig = PairCrypto.signWorkerRequest(
-            workerToken = keys.workerToken,
-            action = action,
-            roomId = keys.roomId,
-            role = "host",
-            tsSec = ts,
-            nonce = nonce
-        )
-        builder.header("X-PL-Role", "host")
-        builder.header("X-PL-Ts", ts.toString())
-        builder.header("X-PL-Nonce", nonce)
-        builder.header("X-PL-Sig", sig)
-        if (includeBind) {
-            builder.header("X-PL-Bind", keys.workerTokenB64Url)
-        }
-        if (identity.accessPasscode.isNotEmpty()) {
-            builder.header("X-PL-Pass", identity.accessPasscode)
         }
     }
 
@@ -158,18 +99,22 @@ class SignalingClient(
 
         val url = "${baseWsUrl()}/ws/${keys.roomId}"
         val reqBuilder = Request.Builder().url(url)
-        applyAuthHeaders(reqBuilder, action = "ws", includeBind = true)
+        reqBuilder.authenticateHost(keys, "ws", identity.accessPasscode)
 
-        callbacks.onConnectionStateChanged(false, "正在连接信令服…")
+        callbacks.onConnectionStateChanged(false, "正在连接信令服务…")
         webSocket = httpClient.newWebSocket(reqBuilder.build(), object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
+                if (stopped.get()) {
+                    ws.close(1000, "host_stopped")
+                    return
+                }
                 retryAttempt = 0
                 callbacks.onConnectionStateChanged(true, "信令已在线（待机低功耗）")
                 startHeartbeat(ws)
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
-                if (text == "pong" || text == "ping") return
+                if (stopped.get() || text == "pong" || text == "ping") return
                 handleIncomingJson(text)
             }
 
@@ -192,7 +137,7 @@ class SignalingClient(
                 val httpCode = response?.code
                 Log.w(TAG, "WS failure http=$httpCode err=${t.message}")
                 if (!stopped.get()) {
-                    val hint = if (httpCode != null) "HTTP $httpCode" else (t.message ?: "网络异常")
+                    val hint = httpCode?.let(::signalingError) ?: "请检查网络和 Worker 网址"
                     callbacks.onConnectionStateChanged(false, "信令连接失败($hint)，稍后重连…")
                     scheduleReconnect()
                 }
@@ -309,7 +254,7 @@ class SignalingClient(
         val reqBuilder = Request.Builder()
             .url(url)
             .post("{}".toRequestBody("application/json".toMediaType()))
-        applyAuthHeaders(reqBuilder, action = "ice", includeBind = false)
+        reqBuilder.authenticateHost(keys, "ice", identity.accessPasscode)
 
         try {
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->

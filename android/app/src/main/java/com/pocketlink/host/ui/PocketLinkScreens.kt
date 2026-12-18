@@ -1,5 +1,8 @@
 package com.pocketlink.host.ui
 
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,9 +77,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -91,6 +98,8 @@ import com.pocketlink.host.crypto.PairCrypto
 import com.pocketlink.host.rtc.SignalingHealthChecker
 import com.pocketlink.host.service.HostServiceController
 import com.pocketlink.host.service.HostServiceState
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -157,6 +166,7 @@ fun PocketLinkRootScreen(
             }
         )
     }
+    var wizardStartStep by remember { mutableIntStateOf(0) }
     var checklist by remember { mutableStateOf(activationManager.inspectChecklist()) }
     var activationReady by remember { mutableStateOf(false) }
     var activeBackendName by remember { mutableStateOf("未激活") }
@@ -190,6 +200,7 @@ fun PocketLinkRootScreen(
     MaterialTheme(colorScheme = PocketLinkLightScheme) {
         when (route) {
             RootRoute.ONBOARDING -> OnboardingWizardScreen(
+                startStep = wizardStartStep,
                 configStore = configStore,
                 activationManager = activationManager,
                 identity = identity,
@@ -197,7 +208,10 @@ fun PocketLinkRootScreen(
                 activationReady = activationReady,
                 activeBackendName = activeBackendName,
                 onIdentityUpdated = { updated ->
-                    identity = updated
+                    if (identity != updated) {
+                        identity = updated
+                        HostServiceController.reload(context)
+                    }
                 },
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onRefreshStatus = { refreshDeviceStatus() },
@@ -227,7 +241,11 @@ fun PocketLinkRootScreen(
                     }
                 },
                 onOpenSettings = { route = RootRoute.SETTINGS },
-                onOpenWizard = { route = RootRoute.ONBOARDING },
+                onOpenWizard = {
+                    // The home shortcut is for permissions, so keep an existing connection untouched.
+                    wizardStartStep = if (identity.signalingUrl.isBlank()) 0 else 1
+                    route = RootRoute.ONBOARDING
+                },
                 onToggleNotifSync = { enabled ->
                     if (enabled && !checklist.notificationListenerEnabled) {
                         activationManager.openNotificationListenerSettings()
@@ -249,15 +267,21 @@ fun PocketLinkRootScreen(
                 notifSyncEnabled = notifSyncEnabled,
                 onBack = { route = RootRoute.HOME },
                 onSaved = { updated, newNotif ->
+                    val reconnect = identity.signalingUrl != updated.signalingUrl ||
+                        identity.accessPasscode != updated.accessPasscode || notifSyncEnabled != newNotif
                     identity = updated
                     notifSyncEnabled = newNotif
-                    HostServiceController.reload(context)
+                    if (reconnect) HostServiceController.reload(context)
+                    refreshDeviceStatus()
                 },
                 onResetPairing = {
                     identity = configStore.resetPairingSecret()
                     HostServiceController.reload(context)
                 },
-                onReopenWizard = { route = RootRoute.ONBOARDING }
+                onReopenWizard = {
+                    wizardStartStep = 0
+                    route = RootRoute.ONBOARDING
+                }
             )
         }
     }
@@ -399,6 +423,7 @@ private fun MinimalHomeScreen(
 
                     val heroTitle = when {
                         serviceState.streamingActive -> "iPhone 正在控制中"
+                        serviceState.signalingConnected && !activationReady -> "已在线，待激活"
                         serviceState.signalingConnected -> "已就绪，等待连接"
                         serviceState.serviceRunning -> "正在连接信令服务"
                         else -> "一键开启远程待命"
@@ -425,7 +450,7 @@ private fun MinimalHomeScreen(
                         )
                     } else if (!activationReady) {
                         Text(
-                            text = "还未完成免弹窗权限激活，请先点下方「权限与引导」",
+                            text = "点下方「免弹窗权限与保活」，任选一种方式激活",
                             color = Color(0xFFFBBF24),
                             fontSize = 13.sp
                         )
@@ -574,6 +599,8 @@ private fun MinimalHomeScreen(
     if (showQrSheet) {
         PairingQrBottomSheet(
             identity = identity,
+            serviceState = serviceState,
+            activationReady = activationReady,
             onDismiss = { showQrSheet = false },
             onResetPairing = onResetPairing
         )
@@ -663,6 +690,8 @@ private fun MinimalMenuRow(
 @Composable
 private fun PairingQrBottomSheet(
     identity: HostIdentity,
+    serviceState: HostServiceState,
+    activationReady: Boolean,
     onDismiss: () -> Unit,
     onResetPairing: () -> Unit
 ) {
@@ -682,6 +711,7 @@ private fun PairingQrBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -689,13 +719,14 @@ private fun PairingQrBottomSheet(
         ) {
             Text("iPhone 面对面扫码配对", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Text(
-                text = "打开 iPhone 端 PocketLink，点击右上角扫码图标对准下方二维码即可直连。",
+                text = "请用 iPhone 的 PocketLink 扫码。修改网址或口令后，已配对的 iPhone 也要重新扫。",
                 fontSize = 13.sp,
                 color = TextSecondary,
                 textAlign = TextAlign.Center
             )
 
             if (qrBitmap != null) {
+                PairingStatus(serviceState, activationReady)
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = Color.White,
@@ -752,12 +783,177 @@ private fun PairingQrBottomSheet(
     }
 }
 
+@Composable
+private fun PairingStatus(service: HostServiceState, activationReady: Boolean) {
+    val message = when {
+        !service.serviceRunning -> "待机未开启。请从主页开启远控待机。"
+        !service.signalingConnected -> service.signalingStatus
+        !activationReady -> "信令已在线。可先扫码，再回第 2 步激活远控权限。"
+        else -> "已在线，可以用 iPhone 扫码连接"
+    }
+    Text(
+        message,
+        fontSize = 13.sp,
+        color = if (service.signalingConnected && activationReady) AccentGreen else AccentAmber,
+        textAlign = TextAlign.Center
+    )
+}
+
+// Keep a draft separate from the running service. Importing a code never starts a connection.
+private class WorkerDraft(private val identity: HostIdentity) {
+    var url by mutableStateOf(identity.signalingUrl)
+        private set
+    var passcode by mutableStateOf(identity.accessPasscode)
+        private set
+    var checking by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var hint by mutableStateOf("")
+
+    fun update(address: String, pass: String) {
+        if (checking) return
+        url = address
+        passcode = pass
+        error = null
+        hint = ""
+    }
+
+    suspend fun verify(): Boolean {
+        if (checking) return false
+        checking = true
+        error = null
+        hint = ""
+        try {
+            url = url.trim().trimEnd('/')
+            passcode = passcode.trim()
+            if (url.isBlank()) {
+                error = "请扫码或填写自己的 Worker 网址。"
+                return false
+            }
+            val result = SignalingHealthChecker.check(url, passcode, identity)
+            currentCoroutineContext().ensureActive()
+            val info = result.getOrNull()
+            if (info == null) {
+                error = result.exceptionOrNull()?.message ?: "验证失败，请检查网址和访问口令。"
+                return false
+            }
+            hint = if (info.turnConfigured) "验证通过，服务器已配置跨网中继" else "验证通过，当前仅支持直连"
+            return true
+        } finally {
+            checking = false
+        }
+    }
+}
+
+private const val DEPLOYMENT_PROMPT =
+    "请按 https://github.com/eubnchen/PocketLink 的 signaling-worker 说明，帮我在自己的 Cloudflare 账号部署 PocketLink 信令服务。" +
+    "由我在官网登录授权。先检查是否已有服务，保留现有配置，不覆盖已有口令。新服务请添加随机访问口令，使用 Worker Secret 保存。" +
+    "验证 /health 和信令连接。需要绑定付款方式或按量计费时，请先问我。" +
+    "在我的电脑本地生成仅供我扫描的二维码，内容格式 pocketlink://config?v=1&u=<百分号编码的 HTTPS 根地址>&p=<百分号编码的访问口令>。" +
+    "用实际值替换尖括号及其内容，网址不要包含 /health。不要向外部制码网站上传，不在聊天、日志和仓库中记录口令或二维码。"
+
+@Composable
+private fun WorkerSetupHelp() {
+    val browser = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
+    var expanded by remember { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
+    var openFailed by remember { mutableStateOf(false) }
+    ExpandRow("没有配置码？查看网址获取方法", expanded) { expanded = !expanded }
+    if (!expanded) return
+    Text(
+        "已部署：登录 Cloudflare，进入「Workers 和 Pages」，选择 pocketlink-signaling，复制 https:// 开头的网址，不加 /health。",
+        fontSize = 13.sp, color = TextSecondary
+    )
+    OutlinedButton(
+        onClick = {
+            openFailed = runCatching { browser.openUri("https://dash.cloudflare.com/?to=/:account/workers-and-pages") }.isFailure
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) { Text("打开 Cloudflare 控制台") }
+    if (openFailed) Text("请用浏览器打开 dash.cloudflare.com", fontSize = 13.sp, color = AccentAmber)
+    Text(
+        "还没部署：复制下面的提示词，发给电脑上能协助部署的 AI。完成后，用这台手机扫描电脑上的配置码。",
+        fontSize = 13.sp, color = TextSecondary
+    )
+    OutlinedButton(
+        onClick = {
+            clipboard.setText(AnnotatedString(DEPLOYMENT_PROMPT))
+            copied = true
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) { Text(if (copied) "已复制，去粘贴给 AI" else "复制 AI 部署提示词") }
+}
+
+@Composable
+private fun ExpandRow(title: String, expanded: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        Icon(
+            if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            contentDescription = if (expanded) "收起" else "展开"
+        )
+    }
+}
+
+@Composable
+private fun WorkerFields(draft: WorkerDraft) {
+    var showPass by remember { mutableStateOf(false) }
+    if (!draft.checking) {
+        WorkerConfigImport { url, pass ->
+            showPass = false
+            draft.update(url, pass)
+        }
+    } else {
+        Text("正在验证网址和访问口令…", fontSize = 13.sp, color = TextSecondary)
+    }
+    OutlinedTextField(
+        value = draft.url,
+        onValueChange = { newUrl ->
+            // Never send an existing secret to a newly typed server.
+            val unchanged = newUrl.trim().trimEnd('/') == draft.url.trim().trimEnd('/')
+            draft.update(newUrl, if (unchanged) draft.passcode else "")
+        },
+        label = { Text("Worker 网址") },
+        placeholder = { Text("https://名称.子域.workers.dev") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        enabled = !draft.checking,
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+    OutlinedTextField(
+        value = draft.passcode,
+        onValueChange = { draft.update(draft.url, it) },
+        label = { Text("访问口令") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            TextButton(onClick = { showPass = !showPass }) {
+                Text(if (showPass) "隐藏" else "显示")
+            }
+        },
+        enabled = !draft.checking,
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+    Text(
+        "访问口令由部署者设置，未启用可留空。请核对网址，测试时会将口令发给该服务。",
+        fontSize = 12.sp, color = TextSecondary
+    )
+    WorkerSetupHelp()
+}
+
 // ============================================================================
 // 2. Step-by-Step Guided Onboarding Wizard (Beginner-Friendly 4 Steps)
 // ============================================================================
 
 @Composable
 private fun OnboardingWizardScreen(
+    startStep: Int,
     configStore: HostConfigStore,
     activationManager: ActivationManager,
     identity: HostIdentity,
@@ -772,23 +968,24 @@ private fun OnboardingWizardScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var step by remember { mutableIntStateOf(if (identity.signalingUrl.isBlank()) 0 else 1) }
-
-    // Step 1 state
-    var urlInput by remember(identity) { mutableStateOf(identity.signalingUrl) }
-    var passcodeInput by remember(identity) { mutableStateOf(identity.accessPasscode) }
-    var showPasscodeField by remember { mutableStateOf(identity.accessPasscode.isNotEmpty()) }
-    var testingHealth by remember { mutableStateOf(false) }
-    var healthStatus by remember { mutableStateOf("") }
-    var healthOk by remember { mutableStateOf(false) }
+    var step by remember { mutableIntStateOf(startStep) }
+    val stepScroll = rememberScrollState()
+    LaunchedEffect(step) { stepScroll.scrollTo(0) }
+    val worker = remember(identity) { WorkerDraft(identity) }
+    val serviceState by HostServiceController.state.collectAsState()
 
     // Step 2 state (Wireless ADB manual fallback)
     val discoveredPort by activationManager.wirelessAdb.discoveredPairingPort.collectAsState()
     val pairingStatus by activationManager.wirelessAdb.lastPairingResult.collectAsState()
+    var showShizuku by remember { mutableStateOf(false) }
     var showManualAdb by remember { mutableStateOf(false) }
     var manualPort by remember { mutableStateOf("") }
     var manualCode by remember { mutableStateOf("") }
     var adbStatusMsg by remember { mutableStateOf("") }
+
+    LaunchedEffect(pairingStatus) {
+        if (pairingStatus == "无线调试已就绪") onRefreshStatus()
+    }
 
     LaunchedEffect(discoveredPort) {
         if (discoveredPort != null) {
@@ -803,6 +1000,7 @@ private fun OnboardingWizardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .imePadding()
                 .padding(horizontal = 22.dp, vertical = 14.dp)
         ) {
             // Top wizard progress header
@@ -817,7 +1015,7 @@ private fun OnboardingWizardScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = TextSecondary
                 )
-                TextButton(onClick = onFinish) {
+                TextButton(onClick = onFinish, enabled = !worker.checking) {
                     Text("直接进主页", color = TextSecondary)
                 }
             }
@@ -837,78 +1035,24 @@ private fun OnboardingWizardScreen(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(stepScroll),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 when (step) {
-                    // STEP 1: Signaling Server URL + Live Health Test
+                    // STEP 1: Verify endpoint and passcode before storing them
                     0 -> {
+                        Text("连接信令服务", fontSize = 26.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "连接你的免费中转信令",
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary
+                            "iPhone 通过这个服务找到你的安卓手机。扫描部署时生成的配置码，或手动填写自己的 Cloudflare Worker 网址。",
+                            fontSize = 14.sp, color = TextSecondary, lineHeight = 20.sp
                         )
-                        Text(
-                            text = "填入部署好的 Cloudflare Worker 地址，用来帮 iPhone 找到这台手机。所有视频和控制均走端到端加密，无需注册账号。",
-                            fontSize = 14.sp,
-                            color = TextSecondary,
-                            lineHeight = 20.sp
-                        )
-
                         Surface(
                             color = CardBg,
                             shape = RoundedCornerShape(20.dp),
                             border = BorderStroke(1.dp, Color(0xFFE9ECF2))
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = urlInput,
-                                    onValueChange = {
-                                        urlInput = it
-                                        healthOk = false
-                                    },
-                                    label = { Text("Worker 网址") },
-                                    placeholder = { Text("https://pocketlink.xxx.workers.dev") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { showPasscodeField = !showPasscodeField },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("设置了访问口令（可选）", fontSize = 13.sp, color = TextSecondary)
-                                    Icon(
-                                        imageVector = if (showPasscodeField) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = TextSecondary
-                                    )
-                                }
-
-                                AnimatedVisibility(visible = showPasscodeField) {
-                                    OutlinedTextField(
-                                        value = passcodeInput,
-                                        onValueChange = { passcodeInput = it },
-                                        label = { Text("ACCESS_PASSCODE 口令") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-
-                                if (healthStatus.isNotEmpty()) {
-                                    Text(
-                                        text = healthStatus,
-                                        fontSize = 13.sp,
-                                        color = if (healthOk) AccentGreen else AccentRed
-                                    )
-                                }
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                WorkerFields(worker)
                             }
                         }
                     }
@@ -916,13 +1060,14 @@ private fun OnboardingWizardScreen(
                     // STEP 2: One-Tap Permission Activation (Wireless Debugging or Shizuku)
                     1 -> {
                         Text(
-                            text = "开启免弹窗远控权限",
+                            text = if (activationReady) "远控权限已激活" else "激活远控 · 二选一",
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
                         Text(
-                            text = "只需激活一次，之后 iPhone 每次连进来都不用点录屏确认弹窗。下面两种方式任选其一：",
+                            text = if (activationReady) "已完成一种方式，无需再操作另一种。"
+                                else "只选一种，让 iPhone 能看屏幕并操作手机。推荐用系统无线调试，无需安装 Shizuku。",
                             fontSize = 14.sp,
                             color = TextSecondary,
                             lineHeight = 20.sp
@@ -948,173 +1093,176 @@ private fun OnboardingWizardScreen(
                                     )
                                 }
                             }
-                        }
-
-                        // Option A: Built-in Wireless Debugging (No extra app needed)
-                        Surface(
-                            color = CardBg,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, Color(0xFFE9ECF2))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                        } else {
+                            // Option A: Built-in Wireless Debugging (No extra app needed)
+                            Surface(
+                                color = CardBg,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, Color(0xFFE9ECF2))
                             ) {
-                                Text("方式一：系统无线调试（免装其他 App）", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-
-                                if (!checklist.developerOptionsEnabled) {
-                                    Text(
-                                        text = "先开启开发者选项：点下方按钮进入「关于手机」，连续点击「OS 版本」7 次后返回这里。",
-                                        fontSize = 13.sp,
-                                        color = TextSecondary
-                                    )
-                                    Button(
-                                        onClick = { activationManager.openAboutPhoneSettings() },
-                                        shape = RoundedCornerShape(999.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("前往「关于手机」开启开发者选项")
-                                    }
-                                } else {
-                                    Text(
-                                        text = "1. 点下方按钮会自动开启通知栏监听并跳转到开发者选项\n2. 打开「无线调试」→ 点「使用配对码配对设备」\n3. 直接在顶部弹出的通知里输入 6 位配对码即可！",
-                                        fontSize = 13.sp,
-                                        color = TextSecondary,
-                                        lineHeight = 19.sp
-                                    )
-                                    Surface(
-                                        color = Color(0xFFFEF3C7),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = "💡 小米澎湃 OS 必开项：在开发者选项里顺手打开「USB 调试（安全设置）」，否则能看画面但点不动屏幕。",
-                                            fontSize = 12.sp,
-                                            color = Color(0xFF92400E),
-                                            modifier = Modifier.padding(10.dp)
-                                        )
-                                    }
-                                    Button(
-                                        onClick = {
-                                            if (!checklist.notificationPermissionGranted) {
-                                                onRequestNotificationPermission()
-                                            }
-                                            activationManager.wirelessAdb.startPairingDiscovery()
-                                            activationManager.openDeveloperOptions()
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("前往开启「无线调试」并自动配对")
-                                    }
-                                }
-
-                                if (pairingStatus.isNotEmpty()) {
-                                    Text(pairingStatus, fontSize = 12.sp, color = AccentBlue)
-                                }
-
-                                // Collapsible manual port + 6-digit code entry
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { showManualAdb = !showManualAdb },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text("没看到通知栏弹窗？点此手动输 6 位配对码", fontSize = 12.sp, color = TextSecondary)
-                                    Icon(
-                                        imageVector = if (showManualAdb) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = TextSecondary
-                                    )
-                                }
+                                    Text("方式一 · 无线调试（推荐）", fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
-                                AnimatedVisibility(visible = showManualAdb) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedTextField(
-                                                value = manualPort,
-                                                onValueChange = { manualPort = it.filter(Char::isDigit) },
-                                                label = { Text("端口") },
-                                                singleLine = true,
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            OutlinedTextField(
-                                                value = manualCode,
-                                                onValueChange = { manualCode = it.filter(Char::isDigit).take(6) },
-                                                label = { Text("6 位配对码") },
-                                                singleLine = true,
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                modifier = Modifier.weight(1f)
+                                    if (!checklist.developerOptionsEnabled) {
+                                        Text(
+                                            text = "先开启开发者选项：点下方按钮进入「关于手机」，连续点击「OS 版本」7 次后返回这里。",
+                                            fontSize = 13.sp,
+                                            color = TextSecondary
+                                        )
+                                        Button(
+                                            onClick = { activationManager.openAboutPhoneSettings() },
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("前往「关于手机」开启开发者选项")
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "1. 连接 Wi-Fi。点下方按钮，在开发者选项里开启「无线调试」，再点这一行进入详情。\n" +
+                                                "2. 点「使用配对码配对设备」或「输入配对码配对设备」。记住 6 位数字，保持弹窗打开。\n" +
+                                                "3. 从屏幕左上角下拉通知栏，展开 PocketLink 的配对通知，点「输入配对码」，填 6 位数字，按箭头发送。\n" +
+                                                "4. 收到成功提示后返回 PocketLink，点「下一步」。",
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 13.sp,
+                                            color = TextSecondary,
+                                            lineHeight = 19.sp
+                                        )
+                                        Surface(
+                                            color = Color(0xFFFEF3C7),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "小米澎湃 OS 如能看却点不动，检查开发者选项里的「USB 调试（安全设置）」。",
+                                                fontSize = 12.sp,
+                                                color = Color(0xFF92400E),
+                                                modifier = Modifier.padding(10.dp)
                                             )
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
+                                        if (!checklist.notificationPermissionGranted) {
+                                            OutlinedButton(
                                                 onClick = {
-                                                    val port = manualPort.toIntOrNull()
-                                                    if (port == null || port !in 1..65535) {
-                                                        adbStatusMsg = "请输入有效端口号"
-                                                    } else {
-                                                        scope.launch {
-                                                            val res = activationManager.wirelessAdb.pairWithCode(port, manualCode)
-                                                            adbStatusMsg = if (res.isSuccess) "配对成功！" else "失败：${res.exceptionOrNull()?.message}"
-                                                            onRefreshStatus()
-                                                        }
-                                                    }
+                                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                    runCatching { context.startActivity(intent) }
+                                                        .onFailure { onRequestNotificationPermission() }
                                                 },
-                                                enabled = manualPort.isNotBlank() && manualCode.length == 6
-                                            ) {
-                                                Text("提交配对")
-                                            }
-                                            OutlinedButton(onClick = {
-                                                scope.launch {
-                                                    val ok = activationManager.wirelessAdb.connectTls()
-                                                    adbStatusMsg = if (ok) "无线调试已连接就绪！" else "未检测到无线调试，请确认开关已开"
-                                                    onRefreshStatus()
-                                                }
-                                            }) {
-                                                Text("检测状态")
-                                            }
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) { Text("先允许通知，才能在下拉栏输入配对码") }
                                         }
-                                        if (adbStatusMsg.isNotEmpty()) {
-                                            Text(adbStatusMsg, fontSize = 12.sp, color = AccentBlue)
+                                        Button(
+                                            onClick = {
+                                                activationManager.wirelessAdb.startPairingDiscovery()
+                                                activationManager.openDeveloperOptions()
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("前往开发者选项，开启无线调试")
+                                        }
+                                    }
+
+                                    if (pairingStatus.isNotEmpty()) {
+                                        Text(pairingStatus, fontSize = 13.sp, color = AccentBlue)
+                                    }
+
+                                    ExpandRow("找不到配对通知？展开手动配对", showManualAdb) {
+                                        showManualAdb = !showManualAdb
+                                    }
+
+                                    AnimatedVisibility(visible = showManualAdb) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                "先确认已允许通知。手动配对请用分屏或小窗，保持配对弹窗打开。端口填弹窗里 IP 地址冒号后的数字，别用无线调试主页的端口。重新打开后请更新端口和配对码。",
+                                                fontSize = 13.sp, color = TextSecondary
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedTextField(
+                                                    value = manualPort,
+                                                    onValueChange = { manualPort = it.filter(Char::isDigit) },
+                                                    label = { Text("配对端口") },
+                                                    singleLine = true,
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = manualCode,
+                                                    onValueChange = { manualCode = it.filter(Char::isDigit).take(6) },
+                                                    label = { Text("6 位配对码") },
+                                                    singleLine = true,
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = {
+                                                        val port = manualPort.toIntOrNull()
+                                                        if (port == null || port !in 1..65535) {
+                                                            adbStatusMsg = "请输入有效端口号"
+                                                        } else {
+                                                            scope.launch {
+                                                                adbStatusMsg = ""
+                                                                activationManager.wirelessAdb.pairWithCode(port, manualCode)
+                                                                manualCode = ""
+                                                                onRefreshStatus()
+                                                            }
+                                                        }
+                                                    },
+                                                    enabled = manualPort.isNotBlank() && manualCode.length == 6
+                                                ) {
+                                                    Text("提交配对")
+                                                }
+                                                OutlinedButton(onClick = {
+                                                    scope.launch {
+                                                        val ok = activationManager.wirelessAdb.connectTls()
+                                                        adbStatusMsg = if (ok) "无线调试已连接就绪！" else "未检测到无线调试，请确认开关已开"
+                                                        onRefreshStatus()
+                                                    }
+                                                }) {
+                                                    Text("检测状态")
+                                                }
+                                            }
+                                            if (adbStatusMsg.isNotEmpty()) {
+                                                Text(adbStatusMsg, fontSize = 12.sp, color = AccentBlue)
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // Option B: Shizuku One-Tap (Recommended for 5G/Wi-Fi switching)
-                        Surface(
-                            color = CardBg,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, Color(0xFFE9ECF2))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Surface(
+                                color = CardBg,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, Color(0xFFE9ECF2))
                             ) {
-                                Text("方式二：Shizuku 一键授权（切 5G 不断权）", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(
-                                    text = when {
-                                        checklist.shizukuGranted -> "Shizuku 已授权就绪"
-                                        checklist.shizukuRunning -> "检测到 Shizuku 正在运行，点下方一键授权即可"
-                                        else -> "如果你手机装了 Shizuku，先在 Shizuku 里启动，回到这里点一下就能授权。"
-                                    },
-                                    fontSize = 13.sp,
-                                    color = if (checklist.shizukuGranted) AccentGreen else TextSecondary
-                                )
-                                OutlinedButton(
-                                    onClick = {
-                                        activationManager.shizuku.requestPermission()
-                                        onRefreshStatus()
-                                    },
-                                    enabled = checklist.shizukuRunning && !checklist.shizukuGranted,
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(if (checklist.shizukuGranted) "Shizuku 已授权" else "一键授权 Shizuku")
+                                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                    ExpandRow("方式二 · 已有 Shizuku？（可选）", showShizuku) {
+                                        showShizuku = !showShizuku
+                                    }
+                                    if (showShizuku) {
+                                        Text(
+                                            "Shizuku 是给应用授予系统操作权限的工具。已用方式一的用户可以跳过。要用本方式，请先在 Shizuku 里启动服务，再回这里授权 PocketLink。",
+                                            fontSize = 13.sp, color = TextSecondary
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                activationManager.shizuku.requestPermission()
+                                                onRefreshStatus()
+                                            },
+                                            enabled = checklist.shizukuRunning && !checklist.shizukuGranted,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(when {
+                                                checklist.shizukuGranted -> "Shizuku 已授权"
+                                                checklist.shizukuRunning -> "授权 PocketLink"
+                                                else -> "请先启动 Shizuku"
+                                            })
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1163,7 +1311,7 @@ private fun OnboardingWizardScreen(
                     // STEP 4: Scan QR Code on iPhone
                     3 -> {
                         LaunchedEffect(Unit) {
-                            if (identity.signalingUrl.isNotBlank()) {
+                            if (!serviceState.serviceRunning && identity.signalingUrl.isNotBlank()) {
                                 HostServiceController.start(context)
                             }
                         }
@@ -1179,7 +1327,7 @@ private fun OnboardingWizardScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "打开 iPhone 上的 PocketLink，点击「扫码配对」对准下面二维码，配对完成即可直接操控。",
+                            text = "打开 iPhone 上的 PocketLink，点「扫码配对」。更改网址或口令后，已配对的 iPhone 也需要重新扫。",
                             fontSize = 14.sp,
                             color = TextSecondary,
                             lineHeight = 20.sp
@@ -1199,16 +1347,11 @@ private fun OnboardingWizardScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 if (qrBitmap != null) {
+                                    PairingStatus(serviceState, activationReady)
                                     Image(
                                         bitmap = qrBitmap.asImageBitmap(),
                                         contentDescription = "PocketLink Pairing QR",
                                         modifier = Modifier.size(220.dp)
-                                    )
-                                    Text(
-                                        text = "已自动启动待机服务 · 扫完马上可连",
-                                        fontSize = 12.sp,
-                                        color = AccentGreen,
-                                        fontWeight = FontWeight.Medium
                                     )
                                 } else {
                                     Text("请先返回第 1 步填写信令地址", color = AccentAmber)
@@ -1220,6 +1363,12 @@ private fun OnboardingWizardScreen(
             }
 
             Spacer(Modifier.height(14.dp))
+
+            if (step == 0) {
+                worker.error?.let {
+                    Text(it, fontSize = 13.sp, color = AccentRed, modifier = Modifier.padding(bottom = 8.dp))
+                }
+            }
 
             // Wizard Bottom Navigation Buttons
             Row(
@@ -1240,39 +1389,24 @@ private fun OnboardingWizardScreen(
                     onClick = {
                         when (step) {
                             0 -> {
-                                val cleanUrl = urlInput.trim().trimEnd('/')
-                                if (cleanUrl.isBlank()) {
-                                    healthStatus = "请先填写你的 Cloudflare Worker 网址"
-                                    healthOk = false
-                                    return@Button
-                                }
-                                testingHealth = true
-                                healthStatus = "正在测试信令服连通性…"
                                 scope.launch {
-                                    val result = SignalingHealthChecker.check(cleanUrl)
-                                    testingHealth = false
-                                    result.onSuccess { info ->
-                                        healthOk = true
-                                        healthStatus = if (info.turnConfigured) {
-                                            "✅ 连接成功！TURN 跨网中继已就绪"
-                                        } else {
-                                            "✅ 连接成功！（当前为直连/STUN 模式）"
-                                        }
-                                        configStore.updateSettings(
-                                            signalingUrl = cleanUrl,
-                                            accessPasscode = passcodeInput,
-                                            deviceName = identity.deviceName,
-                                            maxSize = configStore.getVideoMaxSize(),
-                                            bitrate = configStore.getVideoBitrate(),
-                                            maxFps = configStore.getVideoMaxFps(),
-                                            notificationSyncEnabled = configStore.isNotificationSyncEnabled()
-                                        )
-                                        onIdentityUpdated(configStore.loadOrCreateIdentity())
-                                        step = 1
-                                    }.onFailure { err ->
-                                        healthOk = false
-                                        healthStatus = "连接失败：${err.message}"
+                                    if (!worker.verify()) return@launch
+                                    configStore.updateSettings(
+                                        signalingUrl = worker.url,
+                                        accessPasscode = worker.passcode,
+                                        deviceName = identity.deviceName,
+                                        maxSize = configStore.getVideoMaxSize(),
+                                        bitrate = configStore.getVideoBitrate(),
+                                        maxFps = configStore.getVideoMaxFps(),
+                                        notificationSyncEnabled = configStore.isNotificationSyncEnabled()
+                                    )
+                                    if (identity.signalingUrl.isNotBlank() &&
+                                        (worker.url != identity.signalingUrl || worker.passcode != identity.accessPasscode)
+                                    ) {
+                                        Toast.makeText(context, "连接配置已更新，请在第 4 步用 iPhone 重新扫码。", Toast.LENGTH_LONG).show()
                                     }
+                                    onIdentityUpdated(configStore.loadOrCreateIdentity())
+                                    step = 1
                                 }
                             }
                             1 -> step = 2
@@ -1280,13 +1414,13 @@ private fun OnboardingWizardScreen(
                             3 -> onFinish()
                         }
                     },
-                    enabled = !testingHealth,
+                    enabled = !worker.checking,
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
                 ) {
-                    if (testingHealth) {
+                    if (worker.checking) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             color = Color.White,
@@ -1295,7 +1429,7 @@ private fun OnboardingWizardScreen(
                     } else {
                         Text(
                             text = when (step) {
-                                0 -> "测试连接并继续"
+                                0 -> "验证并保存，继续"
                                 1 -> if (activationReady) "下一步：设置后台保活" else "先跳过，稍后激活"
                                 2 -> "下一步：扫码配对"
                                 else -> "完成，进入主页"
@@ -1365,8 +1499,8 @@ private fun SettingsPageScreen(
     onReopenWizard: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var signalingUrl by remember(identity) { mutableStateOf(identity.signalingUrl) }
-    var accessPasscode by remember(identity) { mutableStateOf(identity.accessPasscode) }
+    val context = LocalContext.current
+    val worker = remember(identity.deviceId) { WorkerDraft(identity) }
     var deviceName by remember(identity) { mutableStateOf(identity.deviceName) }
     var selectedPresetIdx by remember {
         val currentSize = configStore.getVideoMaxSize()
@@ -1376,7 +1510,8 @@ private fun SettingsPageScreen(
     }
     var preferredBackend by remember { mutableStateOf(configStore.getPreferredBackend()) }
     var notifSync by remember { mutableStateOf(notifSyncEnabled) }
-    var statusTip by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    val statusTip = worker.error ?: worker.hint
     var showResetConfirm by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -1396,8 +1531,9 @@ private fun SettingsPageScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(innerPadding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -1409,20 +1545,7 @@ private fun SettingsPageScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("连接与设备", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    OutlinedTextField(
-                        value = signalingUrl,
-                        onValueChange = { signalingUrl = it },
-                        label = { Text("Cloudflare Worker 信令地址") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = accessPasscode,
-                        onValueChange = { accessPasscode = it },
-                        label = { Text("访问口令（可选）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    WorkerFields(worker)
                     OutlinedTextField(
                         value = deviceName,
                         onValueChange = { deviceName = it },
@@ -1432,21 +1555,16 @@ private fun SettingsPageScreen(
                     )
                     OutlinedButton(
                         onClick = {
-                            scope.launch {
-                                statusTip = "正在检测信令服…"
-                                val res = SignalingHealthChecker.check(signalingUrl)
-                                statusTip = res.fold(
-                                    onSuccess = { info ->
-                                        if (info.turnConfigured) "✅ 信令服正常 · TURN 已启用"
-                                        else "✅ 信令服正常 · 仅 STUN"
-                                    },
-                                    onFailure = { err -> "检测失败：${err.message}" }
-                                )
-                            }
+                            saving = false
+                            scope.launch { worker.verify() }
                         },
+                        enabled = !worker.checking,
                         shape = RoundedCornerShape(999.dp)
                     ) {
-                        Text("测试信令服连通性")
+                        Text(if (worker.checking && !saving) "验证中…" else "测试网址和口令")
+                    }
+                    if (!saving && statusTip.isNotEmpty()) {
+                        Text(statusTip, fontSize = 13.sp, color = if (worker.error == null) AccentBlue else AccentRed)
                     }
                 }
             }
@@ -1488,11 +1606,7 @@ private fun SettingsPageScreen(
                         listOf("auto" to "自动", "shizuku" to "Shizuku", "wireless_adb" to "无线调试").forEach { (id, label) ->
                             FilterChip(
                                 selected = preferredBackend == id,
-                                onClick = {
-                                    preferredBackend = id
-                                    activationManager.setPreferredMode(id)
-                                    configStore.setPreferredBackend(id)
-                                },
+                                onClick = { preferredBackend = id },
                                 label = { Text(label) }
                             )
                         }
@@ -1513,6 +1627,7 @@ private fun SettingsPageScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
                             onClick = onReopenWizard,
+                            enabled = !worker.checking,
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -1520,6 +1635,7 @@ private fun SettingsPageScreen(
                         }
                         OutlinedButton(
                             onClick = { showResetConfirm = true },
+                            enabled = !worker.checking,
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -1531,29 +1647,38 @@ private fun SettingsPageScreen(
 
             Button(
                 onClick = {
-                    val preset = QUALITY_PRESETS[selectedPresetIdx]
-                    configStore.updateSettings(
-                        signalingUrl = signalingUrl,
-                        accessPasscode = accessPasscode,
-                        deviceName = deviceName,
-                        maxSize = preset.maxSize,
-                        bitrate = preset.bitrate,
-                        maxFps = preset.maxFps,
-                        notificationSyncEnabled = notifSync
-                    )
-                    onSaved(configStore.loadOrCreateIdentity(), notifSync)
-                    statusTip = "设置已保存！"
+                    saving = true
+                    scope.launch {
+                        if (!worker.verify()) return@launch
+                        val changed = identity.signalingUrl != worker.url || identity.accessPasscode != worker.passcode
+                        val preset = QUALITY_PRESETS[selectedPresetIdx]
+                        configStore.updateSettings(
+                            signalingUrl = worker.url,
+                            accessPasscode = worker.passcode,
+                            deviceName = deviceName,
+                            maxSize = preset.maxSize,
+                            bitrate = preset.bitrate,
+                            maxFps = preset.maxFps,
+                            notificationSyncEnabled = notifSync
+                        )
+                        activationManager.setPreferredMode(preferredBackend)
+                        configStore.setPreferredBackend(preferredBackend)
+                        onSaved(configStore.loadOrCreateIdentity(), notifSync)
+                        worker.hint = if (changed) "已保存。请回主页打开配对码，用 iPhone 重新扫码。" else "设置已保存"
+                        Toast.makeText(context, worker.hint, Toast.LENGTH_LONG).show()
+                    }
                 },
+                enabled = !worker.checking,
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
             ) {
-                Text("保存设置", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (saving && worker.checking) "验证中…" else "验证并保存设置", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
 
-            if (statusTip.isNotEmpty()) {
-                Text(statusTip, fontSize = 13.sp, color = AccentBlue)
+            if (saving && statusTip.isNotEmpty()) {
+                Text(statusTip, fontSize = 13.sp, color = if (worker.error == null) AccentBlue else AccentRed)
             }
 
             Text(
@@ -1577,7 +1702,7 @@ private fun SettingsPageScreen(
                 TextButton(onClick = {
                     showResetConfirm = false
                     onResetPairing()
-                    statusTip = "配对密钥已重置，请让 iPhone 重新扫码"
+                    Toast.makeText(context, "配对密钥已重置，请让 iPhone 重新扫码", Toast.LENGTH_LONG).show()
                 }) {
                     Text("确认重置", color = AccentRed)
                 }

@@ -208,7 +208,7 @@ class HostConfigStore(context: Context) {
     ) {
         prefs.edit()
             .putString("signaling_url", signalingUrl.trim().trimEnd('/'))
-            .putString("access_passcode", accessPasscode)
+            .putString("access_passcode", accessPasscode.trim())
             .putString("device_name", deviceName.trim())
             .putInt("video_max_size", maxSize)
             .putInt("video_bitrate", bitrate)

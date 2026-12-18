@@ -126,7 +126,7 @@ class PocketLinkHostService : Service() {
         val identity = configStore.loadOrCreateIdentity()
         val keys = PairCrypto.derivePairKeys(identity.pairSecretB64Url, identity.deviceId)
         HostServiceController.update {
-            it.copy(serviceRunning = true, signalingStatus = "初始化信令…")
+            it.copy(serviceRunning = true, signalingConnected = false, clientOnline = false, signalingStatus = "初始化信令…")
         }
 
         val client = SignalingClient(

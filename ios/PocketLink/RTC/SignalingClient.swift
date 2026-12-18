@@ -139,15 +139,7 @@ final class SignalingClient {
         let task = session.webSocketTask(with: req)
         self.webSocketTask = task
         task.resume()
-        delegate?.signalingDidOpen()
-        receiveLoop(task: task)
-
-        DispatchQueue.main.async { [weak self] in
-            self?.pingTimer?.invalidate()
-            self?.pingTimer = Timer.scheduledTimer(withTimeInterval: 40, repeats: true) { [weak self] _ in
-                self?.sendRawText("ping")
-            }
-        }
+        receiveLoop(task: task, opening: true)
     }
 
     func disconnect() {
@@ -210,17 +202,52 @@ final class SignalingClient {
         webSocketTask?.send(.string(text)) { _ in }
     }
 
-    private func receiveLoop(task: URLSessionWebSocketTask) {
+    private static func connectionMessage(for error: Error, response: URLResponse?) -> String {
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 401:
+            return "请检查两台手机的自动日期和时间，再重新扫码配对（HTTP 401）"
+        case 403:
+            return "访问被拒绝（HTTP 403）。请在安卓端验证并保存 Worker 网址和访问口令，等安卓信令在线后，用 iPhone 重扫设备配对码。"
+        case 404:
+            return "找不到设备（HTTP 404）。请确认安卓端信令已在线，再重扫设备配对码。"
+        case let status? where status >= 400:
+            return "信令服务返回 HTTP \(status)，请稍后重试或检查 Worker 配置。"
+        default:
+            if (error as? URLError)?.code == .badServerResponse {
+                return "服务拒绝连接。请在安卓端验证网址和访问口令，等信令在线后，用 iPhone 重扫设备配对码。"
+            }
+            return error.localizedDescription
+        }
+    }
+
+    private func receiveLoop(task: URLSessionWebSocketTask, opening: Bool = false) {
         task.receive { [weak self] result in
-            guard let self, !self.isStopped else { return }
+            guard let self, !self.isStopped, self.webSocketTask === task else { return }
             switch result {
             case .success(let message):
+                if opening {
+                    self.delegate?.signalingDidOpen()
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.webSocketTask === task else { return }
+                        self.pingTimer?.invalidate()
+                        self.pingTimer = Timer.scheduledTimer(withTimeInterval: 40, repeats: true) { [weak self] _ in
+                            self?.sendRawText("ping")
+                        }
+                    }
+                }
                 if case .string(let text) = message, text != "pong", text != "ping" {
                     self.handleIncomingText(text)
                 }
                 self.receiveLoop(task: task)
             case .failure(let error):
-                self.delegate?.signalingDidClose(reason: error.localizedDescription)
+                let reason = Self.connectionMessage(for: error, response: task.response)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.webSocketTask === task else { return }
+                    self.pingTimer?.invalidate()
+                    self.pingTimer = nil
+                    self.webSocketTask = nil
+                    self.delegate?.signalingDidClose(reason: reason)
+                }
             }
         }
     }

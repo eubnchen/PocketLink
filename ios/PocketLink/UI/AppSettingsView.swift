@@ -30,6 +30,12 @@ struct AppSettingsView: View {
                         }
                     }
 
+                    if settings.hudStyle == .floatingBall {
+                        Text("单击回到安卓桌面，双击查看多任务。按住 3 秒后松开可打开快捷面板，继续按到 5 秒可拖动圆点。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
                     Toggle("自动同步安卓剪贴板到 iPhone", isOn: $settings.autoCopyRemoteClipboard)
                     Toggle("远控期间保持 iPhone 常亮", isOn: $settings.keepScreenAwake)
                     Toggle("按键触感震动反馈", isOn: $settings.hapticFeedbackEnabled)
@@ -54,7 +60,7 @@ struct AppSettingsView: View {
                     HStack {
                         Text("版本")
                         Spacer()
-                        Text("PocketLink v1.1.0")
+                        Text("PocketLink v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"))
                             .foregroundStyle(.secondary)
                     }
                 } header: {
