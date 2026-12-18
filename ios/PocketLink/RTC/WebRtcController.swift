@@ -117,6 +117,7 @@ final class WebRtcController: NSObject, ObservableObject {
     func disconnect(sendBye: Bool = true) {
         telemetryTimer?.invalidate()
         telemetryTimer = nil
+        if dcAuthenticated { DashboardStore.shared.flush(device.id) }
         if sendBye, !sessionId.isEmpty {
             signaling?.sendBye(sessionId: sessionId, reason: "user_closed")
         }
@@ -279,6 +280,11 @@ final class WebRtcController: NSObject, ObservableObject {
         }
     }
 
+    private func requestDashboard() {
+        guard dcAuthenticated else { return }
+        sendControlJson(["t": "dashboard_request", "knownClock": DashboardStore.shared.knownClock(for: device.id)])
+    }
+
     private func startTelemetryPing() {
         telemetryTimer?.invalidate()
         telemetryTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
@@ -286,6 +292,7 @@ final class WebRtcController: NSObject, ObservableObject {
                 guard let self, self.dcAuthenticated else { return }
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                 self.sendControlJson(["t": "ping", "ts": nowMs])
+                self.requestDashboard()
             }
         }
     }
@@ -330,7 +337,12 @@ final class WebRtcController: NSObject, ObservableObject {
                 videoHeight = h
             }
             state = .streaming
+            requestDashboard()
             startTelemetryPing()
+
+        case "dashboard":
+            guard dcAuthenticated else { return }
+            DashboardStore.shared.receive(data, for: device.id)
 
         case "clip_sync":
             if let text = obj["text"] as? String, !text.isEmpty {

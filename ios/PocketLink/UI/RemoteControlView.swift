@@ -7,7 +7,11 @@ struct RemoteControlView: View {
     @ObservedObject var settings: AppSettingsStore
     let onExit: () -> Void
 
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @StateObject private var controller: WebRtcController
+    @State private var streamStarted: Date?
+    @State private var destinationAfterPanel: PanelDestination?
     @State private var showToolbar = true
     @State private var showFloatingMenu = false
     @State private var showTextBar = false
@@ -122,7 +126,11 @@ struct RemoteControlView: View {
                 .frame(width: geo.size.width, height: geo.size.height)
             }
         }
-        .preferredColorScheme(.dark)
+        // Keep the video HUD dark while sheets follow the system appearance.
+        .environment(\.colorScheme, .dark)
+        .onChange(of: controller.state, initial: true) { _, state in
+            streamStarted = state == .streaming ? Date() : nil
+        }
         .statusBarHidden(settings.hudStyle == .floatingBall || !showToolbar)
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
@@ -138,7 +146,7 @@ struct RemoteControlView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             controller.disconnect(sendBye: true)
         }
-        .sheet(isPresented: $showFloatingMenu) {
+        .sheet(isPresented: $showFloatingMenu, onDismiss: finishPanelDismissal) {
             floatingControlSheet
         }
         .sheet(isPresented: $showNotifications) {
@@ -165,172 +173,264 @@ struct RemoteControlView: View {
         controller.sendKey(key)
     }
 
+    private enum PanelDestination {
+        case typing, quality, notifications, settings
+    }
+
+    private func dismissPanel(to destination: PanelDestination) {
+        destinationAfterPanel = destination
+        showFloatingMenu = false
+    }
+
+    // Present the next sheet after the previous one has fully dismissed.
+    private func finishPanelDismissal() {
+        guard let destination = destinationAfterPanel else { return }
+        destinationAfterPanel = nil
+        switch destination {
+        case .typing:
+            showTextBar = true
+            textInputFocused = true
+        case .quality: showQualityPicker = true
+        case .notifications: showNotifications = true
+        case .settings: showSettings = true
+        }
+    }
+
+    private var panelCanvas: Color {
+        scheme == .dark ? Color(white: 0.075) : Color(red: 0.932, green: 0.935, blue: 0.943)
+    }
+
+    private var panelSurface: Color {
+        scheme == .dark ? Color(white: 0.155) : .white
+    }
+
+    private var signalColor: Color {
+        scheme == .dark ? Color(red: 0.43, green: 0.95, blue: 0.66) : Color(red: 0.0, green: 0.48, blue: 0.26)
+    }
+
     private var floatingControlSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    // Live Telemetry Summary Pill
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(controller.state == .streaming ? Color.green : Color.orange)
-                            .frame(width: 9, height: 9)
-                        Text(device.name)
-                            .font(.headline)
-                        Spacer()
-                        if controller.state == .streaming {
-                            Text("\(controller.telemetry.fps)fps · \(controller.telemetry.rttMs)ms")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.cyan)
-                            if controller.telemetry.battery >= 0 {
-                                Text("\(controller.telemetry.battery)%\(controller.telemetry.charging ? "⚡" : "")")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.green)
-                            }
-                        }
-                    }
-                    .padding(14)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-
-                    // Primary Android Navigation Row
-                    HStack(spacing: 12) {
-                        navPill("chevron.left", "返回") {
-                            sendKeyAndCloseMenu(.back)
-                        }
-                        navPill("circle", "主页") {
-                            sendKeyAndCloseMenu(.home)
-                        }
-                        navPill("square.on.square", "多任务") {
-                            sendKeyAndCloseMenu(.recents)
-                        }
-                    }
-
-                    // Quick Action Grid
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
-                        sheetTile("keyboard", "中文打字") {
-                            showFloatingMenu = false
-                            showTextBar = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                textInputFocused = true
-                            }
-                        }
-                        sheetTile("doc.on.doc", "发剪贴板") {
-                            if let clip = UIPasteboard.general.string, !clip.isEmpty {
-                                controller.sendClipboard(clip, paste: false)
-                            }
-                            showFloatingMenu = false
-                        }
-                        sheetTile("sun.max.fill", "亮屏唤醒") {
-                            controller.wakeDevice()
-                            showFloatingMenu = false
-                        }
-                        sheetTile(
-                            controller.physicalScreenOff ? "eye.fill" : "moon.fill",
-                            controller.physicalScreenOff ? "恢复亮屏" : "息屏控机"
-                        ) {
-                            controller.togglePhysicalScreenPower()
-                            showFloatingMenu = false
-                        }
-                        sheetTile("speaker.plus", "音量 +") {
-                            triggerHaptic()
-                            controller.sendKey(.volumeUp)
-                        }
-                        sheetTile("speaker.minus", "音量 -") {
-                            triggerHaptic()
-                            controller.sendKey(.volumeDown)
-                        }
-                        sheetTile("rotate.right", "旋转屏幕") {
-                            triggerHaptic()
-                            controller.rotateDevice()
-                            showFloatingMenu = false
-                        }
-                        sheetTile("sparkles.tv", "切换画质") {
-                            showFloatingMenu = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                showQualityPicker = true
-                            }
-                        }
-                        sheetTile("bell.fill", "通知(\(controller.notifications.count))") {
-                            showFloatingMenu = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                showNotifications = true
-                            }
-                        }
-                        sheetTile("arrow.clockwise", "刷新画面") {
-                            triggerHaptic()
-                            controller.displayEngine.flushAndAwaitKeyframe()
-                            controller.requestVideoReset()
-                            showFloatingMenu = false
-                        }
-                        sheetTile("gearshape", "App 设置") {
-                            showFloatingMenu = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                showSettings = true
-                            }
-                        }
-                        sheetTile("clipboard", "复制手机") {
-                            if !controller.lastRemoteClipboard.isEmpty {
-                                UIPasteboard.general.string = controller.lastRemoteClipboard
-                            }
-                            showFloatingMenu = false
-                        }
-                    }
-
-                    Button(role: .destructive) {
-                        showFloatingMenu = false
-                        exitSession()
-                    } label: {
-                        Text("结束远控")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                }
-                .padding(16)
-            }
-            .navigationTitle("远控快捷面板")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+        ScrollView {
+            VStack(spacing: 12) {
+                HStack {
+                    Text("远控快捷面板")
+                        .font(.headline)
+                    Spacer()
                     Button("关闭") { showFloatingMenu = false }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(panelSurface, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                panelStatus
+                HStack(spacing: 8) {
+                    navPill("chevron.left", "返回") { sendKeyAndCloseMenu(.back) }
+                    navPill("circle", "主页") { sendKeyAndCloseMenu(.home) }
+                    navPill("square.on.square", "多任务") { sendKeyAndCloseMenu(.recents) }
+                }
+                panelActions
+                Button(role: .destructive) {
+                    showFloatingMenu = false
+                    exitSession()
+                } label: {
+                    Label("结束远控", systemImage: "power")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Color(red: 0.83, green: 0.18, blue: 0.16).gradient,
+                                    in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
+        }
+        .scrollIndicators(.hidden)
+        .background(panelCanvas)
+        .presentationBackground(panelCanvas)
+        .presentationCornerRadius(32)
+        .presentationDetents([.height(536), .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var panelStatus: some View {
+        let telemetry = controller.telemetry
+        let connected = controller.state == .streaming
+        return VStack(spacing: 10) {
+            HStack(spacing: 9) {
+                Circle()
+                    .fill(connected ? signalColor : Color.orange)
+                    .frame(width: 8, height: 8)
+                Text(device.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                if connected && telemetry.battery >= 0 {
+                    batteryIndicator(level: telemetry.battery, charging: telemetry.charging)
+                }
+            }
+            if connected {
+                Divider()
+                HStack(spacing: 6) {
+                    if let streamStarted {
+                        TimelineView(.periodic(from: streamStarted, by: 1)) { context in
+                            let elapsed = max(0, Int(context.date.timeIntervalSince(streamStarted)))
+                            metric("本次控制", String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+                        }
+                    }
+                    metric("帧率", "\(telemetry.fps) fps")
+                    metric("延迟", "\(telemetry.rttMs) ms")
+                    metric("码率", String(format: "%.1f Mbps", Double(telemetry.kbps) / 1_000))
                 }
             }
         }
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(panelSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func batteryIndicator(level: Int, charging: Bool) -> some View {
+        let tint: Color = level < 20 && !charging ? .orange : signalColor
+        return HStack(spacing: 6) {
+            if charging {
+                Image(systemName: "bolt.fill").foregroundStyle(tint)
+            }
+            Text("\(level)%")
+                .font(.system(.caption, design: .monospaced, weight: .semibold))
+            HStack(spacing: 2) {
+                ForEach(0..<10, id: \.self) { mark in
+                    Capsule().fill(level > mark * 10 ? tint : Color.secondary.opacity(0.18))
+                        .frame(width: 4, height: 12)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .font(.caption)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("电量 \(level)%\(charging ? "，充电中" : "")")
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(.footnote, design: .monospaced, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.68)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var panelActions: some View {
+        let count = dynamicType.isAccessibilitySize ? 2 : 4
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: count)
+        return LazyVGrid(columns: columns, spacing: 8) {
+            sheetTile("keyboard", "中文打字") { dismissPanel(to: .typing) }
+            sheetTile("doc.on.doc", "发剪贴板") {
+                if let clip = UIPasteboard.general.string, !clip.isEmpty {
+                    controller.sendClipboard(clip, paste: false)
+                }
+                showFloatingMenu = false
+            }
+            sheetTile("sun.max.fill", "亮屏唤醒", tint: .orange) {
+                controller.wakeDevice()
+                showFloatingMenu = false
+            }
+            sheetTile(
+                controller.physicalScreenOff ? "eye.fill" : "moon.fill",
+                controller.physicalScreenOff ? "恢复亮屏" : "息屏控机",
+                tint: controller.physicalScreenOff ? .orange : .indigo
+            ) {
+                controller.togglePhysicalScreenPower()
+                showFloatingMenu = false
+            }
+            sheetTile("speaker.plus", "音量 +") {
+                triggerHaptic()
+                controller.sendKey(.volumeUp)
+            }
+            sheetTile("speaker.minus", "音量 -") {
+                triggerHaptic()
+                controller.sendKey(.volumeDown)
+            }
+            sheetTile("rotate.right", "旋转屏幕") {
+                triggerHaptic()
+                controller.rotateDevice()
+                showFloatingMenu = false
+            }
+            sheetTile("sparkles.tv", "切换画质") { dismissPanel(to: .quality) }
+            sheetTile("bell.fill", "通知(\(controller.notifications.count))",
+                      tint: controller.notifications.isEmpty ? .secondary : .orange) {
+                dismissPanel(to: .notifications)
+            }
+            sheetTile("arrow.clockwise", "刷新画面") {
+                triggerHaptic()
+                controller.displayEngine.flushAndAwaitKeyframe()
+                controller.requestVideoReset()
+                showFloatingMenu = false
+            }
+            sheetTile("gearshape", "App 设置") { dismissPanel(to: .settings) }
+            sheetTile("clipboard", "复制手机") {
+                if !controller.lastRemoteClipboard.isEmpty {
+                    UIPasteboard.general.string = controller.lastRemoteClipboard
+                }
+                showFloatingMenu = false
+            }
+        }
     }
 
     private func navPill(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.title3)
-                Text(title)
-                    .font(.caption.weight(.medium))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, minHeight: 48)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PanelKeyStyle(surface: panelSurface))
     }
 
-    private func sheetTile(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
+    private func sheetTile(
+        _ icon: String,
+        _ title: String,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.headline)
-                    .foregroundStyle(.cyan)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(tint ?? signalColor)
+                    .frame(height: 21)
                 Text(title)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 62)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PanelKeyStyle(surface: panelSurface))
+    }
+
+    private struct PanelKeyStyle: ButtonStyle {
+        let surface: Color
+
+        func makeBody(configuration: Configuration) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            configuration.label
+                .foregroundStyle(.primary)
+                .background(surface.gradient, in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.13), lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.08), radius: 1, y: 2)
+                .contentShape(shape)
+                .scaleEffect(configuration.isPressed ? 0.94 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
     }
 
     private func sendKeyAndCloseMenu(_ key: AndroidKeycode) {
@@ -467,6 +567,7 @@ struct RemoteControlView: View {
             TextField("输入中文 / 英文后点发送（原生粘贴直出）", text: $textDraft)
                 .textFieldStyle(.roundedBorder)
                 .focused($textInputFocused)
+                .onAppear { textInputFocused = true }
                 .submitLabel(.send)
                 .onSubmit {
                     submitText()

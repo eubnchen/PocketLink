@@ -201,6 +201,11 @@ Android 将 `scrcpy-server v5.1` 的每个 H.264 访问单元（Annex-B）按单
    - Client → Host: `{"t":"ping","ts":1700000000000}`
    - Host → Client: `{"t":"pong","ts":1700000000000,"fps":60,"kbps":3600,"dropped":0,"battery":85,"charging":true,"screenOn":true}`
 
+9. **设备摘要（v1.3.0，可选）**
+   - 二次鉴权完成后，iPhone 发送 `{"t":"dashboard_request","knownClock":0}`，其后随心跳请求更新。已有截图时，`knownClock` 传该图的毫秒时间戳。旧版本可忽略此消息。
+   - 安卓通过原有控制通道回复 `dashboard`。`durationSec` 顺序为今日、本周、本月、累计，`weekSec` 从周一到周日，单位均为秒。`timeZone` 使用安卓设备的时区标识，`battery` 为百分比或 -1。仅当通知同步已启用且监听服务可用时，`notificationAccess` 为真，`notifications` 提供按条数降序的最多 20 组名称和数量，不含正文。
+   - `captureEnabled` 表示锁屏时钟选项。无图时 `capturedAtMs` 为 0。若新图与缓存不同，`clock` 附带不超过 24 KiB 的 JPEG 的 Base64 编码。截图只在设备本地识别与裁剪，不写入信令。iPhone 将摘要保存在受文件保护的本地缓存中，移除设备或替换密钥时清除。
+
 ---
 
 ## 5. `scrcpy-server v5.1` 本地桥接协议对齐（已核对官方 `v5.1` 源码）

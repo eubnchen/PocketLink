@@ -1,11 +1,13 @@
 package com.pocketlink.host.ui
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,26 +26,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -55,14 +49,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,7 +65,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -99,30 +90,15 @@ import com.pocketlink.host.service.HostServiceController
 import com.pocketlink.host.service.HostServiceState
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val CanvasBg = Color(0xFFF6F7FB)
-private val HeroCardBg = Color(0xFF141824)
-private val CardBg = Color(0xFFFFFFFF)
-private val SubtleRowBg = Color(0xFFEDF0F5)
-private val TextPrimary = Color(0xFF111827)
-private val TextSecondary = Color(0xFF6B7280)
-private val AccentBlue = Color(0xFF0EA5E9)
-private val AccentGreen = Color(0xFF16A34A)
-private val AccentRed = Color(0xFFEF4444)
-private val AccentAmber = Color(0xFFD97706)
-
-private val PocketLinkLightScheme = lightColorScheme(
-    primary = HeroCardBg,
-    onPrimary = Color.White,
-    secondary = AccentBlue,
-    background = CanvasBg,
-    surface = CardBg,
-    surfaceVariant = SubtleRowBg,
-    onBackground = TextPrimary,
-    onSurface = TextPrimary
-)
+private val CardBg: Color @Composable get() = MaterialTheme.colorScheme.surface
+private val TextPrimary: Color @Composable get() = MaterialTheme.colorScheme.onSurface
+private val TextSecondary: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+private val AccentGreen: Color @Composable get() = MaterialTheme.colorScheme.secondary
+private val AccentRed: Color @Composable get() = MaterialTheme.colorScheme.error
+private val AccentAmber: Color @Composable get() = MaterialTheme.colorScheme.tertiary
+private val BorderColor: Color @Composable get() = MaterialTheme.colorScheme.outlineVariant
 
 private enum class RootRoute {
     ONBOARDING,
@@ -196,7 +172,7 @@ fun PocketLinkRootScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    MaterialTheme(colorScheme = PocketLinkLightScheme) {
+    PocketTheme {
         when (route) {
             RootRoute.ONBOARDING -> OnboardingWizardScreen(
                 startStep = wizardStartStep,
@@ -223,7 +199,7 @@ fun PocketLinkRootScreen(
                 }
             )
 
-            RootRoute.HOME -> MinimalHomeScreen(
+            RootRoute.HOME -> HostDashboardScreen(
                 identity = identity,
                 serviceState = serviceState,
                 checklist = checklist,
@@ -245,6 +221,7 @@ fun PocketLinkRootScreen(
                     wizardStartStep = if (identity.signalingUrl.isBlank()) 0 else 1
                     route = RootRoute.ONBOARDING
                 },
+                onGrantListener = activationManager::openNotificationListenerSettings,
                 onToggleNotifSync = { enabled ->
                     if (enabled && !checklist.notificationListenerEnabled) {
                         activationManager.openNotificationListenerSettings()
@@ -287,407 +264,12 @@ fun PocketLinkRootScreen(
 }
 
 // ============================================================================
-// 1. Minimal Modern Home Dashboard (Hero Status Card + 3 Clean Rows)
+// Device pairing sheet
 // ============================================================================
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MinimalHomeScreen(
-    identity: HostIdentity,
-    serviceState: HostServiceState,
-    checklist: HyperOsChecklistState,
-    activationReady: Boolean,
-    activeBackendName: String,
-    notifSyncEnabled: Boolean,
-    onToggleService: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenWizard: () -> Unit,
-    onToggleNotifSync: (Boolean) -> Unit,
-    onResetPairing: () -> Unit
-) {
-    var showQrSheet by remember { mutableStateOf(false) }
-    var elapsedSec by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(serviceState.streamingActive, serviceState.streamingStartedAtMs) {
-        if (!serviceState.streamingActive || serviceState.streamingStartedAtMs <= 0L) {
-            elapsedSec = 0L
-            return@LaunchedEffect
-        }
-        while (true) {
-            elapsedSec = ((System.currentTimeMillis() - serviceState.streamingStartedAtMs) / 1000L).coerceAtLeast(0L)
-            delay(1_000L)
-        }
-    }
-
-    Scaffold(
-        containerColor = CanvasBg,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = CanvasBg),
-                title = {
-                    Text(
-                        text = "PocketLink",
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                },
-                actions = {
-                    Surface(
-                        onClick = onOpenSettings,
-                        shape = CircleShape,
-                        color = SubtleRowBg,
-                        modifier = Modifier
-                            .padding(end = 12.dp)
-                            .size(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = "设置",
-                                tint = TextPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(innerPadding)
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Hero Dark Status Card
-            Surface(
-                color = HeroCardBg,
-                shape = RoundedCornerShape(28.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Status Pill
-                    val (dotColor, pillBg, pillText) = when {
-                        serviceState.streamingActive -> Triple(
-                            AccentRed,
-                            Color(0x33EF4444),
-                            "Live · ${formatDuration(elapsedSec)}"
-                        )
-                        serviceState.signalingConnected -> Triple(
-                            Color(0xFF22C55E),
-                            Color(0x2E22C55E),
-                            "已在线 · 低功耗待机"
-                        )
-                        serviceState.serviceRunning -> Triple(
-                            Color(0xFFF59E0B),
-                            Color(0x2EF59E0B),
-                            serviceState.signalingStatus
-                        )
-                        else -> Triple(
-                            Color(0xFF94A3B8),
-                            Color(0x2694A3B8),
-                            "待机未开启"
-                        )
-                    }
-
-                    Surface(
-                        color = pillBg,
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor)
-                            )
-                            Text(
-                                text = pillText,
-                                color = Color(0xFFE2E8F0),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-
-                    val heroTitle = when {
-                        serviceState.streamingActive -> "iPhone 正在控制中"
-                        serviceState.signalingConnected && !activationReady -> "已在线，待激活"
-                        serviceState.signalingConnected -> "已就绪，等待连接"
-                        serviceState.serviceRunning -> "正在连接信令服务"
-                        else -> "一键开启远程待命"
-                    }
-                    Text(
-                        text = heroTitle,
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        lineHeight = 34.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    if (serviceState.streamingActive) {
-                        val st = serviceState.liveStats
-                        val streamSummary = if (st.width > 0) {
-                            "${st.width}×${st.height} · ${st.fps} fps · ${st.kbps} kbps"
-                        } else {
-                            "端到端加密画面传输中"
-                        }
-                        Text(
-                            text = streamSummary,
-                            color = Color(0xFF94A3B8),
-                            fontSize = 13.sp
-                        )
-                    } else if (!activationReady) {
-                        Text(
-                            text = "点下方「免弹窗权限与保活」，任选一种方式激活",
-                            color = Color(0xFFFBBF24),
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    Button(
-                        onClick = onToggleService,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = HeroCardBg
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                    ) {
-                        Text(
-                            text = when {
-                                serviceState.streamingActive -> "停止控制"
-                                serviceState.serviceRunning -> "停止待机"
-                                else -> "开启远控待机"
-                            },
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-
-            // Row 1: iPhone Pairing & QR Code
-            MinimalMenuRow(
-                icon = Icons.Default.QrCode2,
-                overline = "IPHONE 配对",
-                title = identity.deviceName,
-                subtitle = when {
-                    serviceState.streamingActive -> "iPhone 正在远控中"
-                    serviceState.clientOnline -> "iPhone 已在线 · 点此查看二维码"
-                    else -> "点此展示面对面扫码二维码"
-                },
-                statusDotColor = when {
-                    serviceState.streamingActive -> AccentRed
-                    serviceState.clientOnline -> AccentGreen
-                    else -> null
-                },
-                onClick = { showQrSheet = true }
-            )
-
-            // Row 2: Activation & Guided Setup
-            MinimalMenuRow(
-                icon = Icons.Default.VerifiedUser,
-                overline = "免弹窗权限与保活",
-                title = if (activationReady) "$activeBackendName 已就绪" else "需要完成初始权限引导",
-                subtitle = if (checklist.batteryOptimizationIgnored) {
-                    "已开启省电无限制 · 点此随时复查"
-                } else {
-                    "建议完成 4 步向导，确保息屏随时可唤醒"
-                },
-                statusDotColor = if (activationReady) AccentGreen else AccentAmber,
-                onClick = onOpenWizard
-            )
-
-            // Row 3: Lightweight Optional Notification Sync
-            Surface(
-                color = CardBg,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, Color(0xFFE9ECF2)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(SubtleRowBg),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Notifications,
-                            contentDescription = null,
-                            tint = TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("轻量通知同步", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = TextPrimary)
-                        Text(
-                            text = if (notifSyncEnabled && checklist.notificationListenerEnabled) {
-                                "已开启 · 连接时同步最近 20 条通知"
-                            } else if (notifSyncEnabled) {
-                                "需在系统授予通知使用权"
-                            } else {
-                                "可选开关 · 关闭不影响远控"
-                            },
-                            fontSize = 12.sp,
-                            color = TextSecondary
-                        )
-                    }
-                    Switch(
-                        checked = notifSyncEnabled,
-                        onCheckedChange = onToggleNotifSync
-                    )
-                }
-            }
-
-            // Subtle Battery Care Tip Row
-            Surface(
-                color = SubtleRowBg,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.BatteryChargingFull,
-                        contentDescription = null,
-                        tint = TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column {
-                        Text(
-                            text = "长期插电放在桌面？",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "建议在手机「电池保护」中开启 80% 充电上限以延长电池寿命",
-                            fontSize = 12.sp,
-                            color = TextSecondary
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (showQrSheet) {
-        PairingQrBottomSheet(
-            identity = identity,
-            serviceState = serviceState,
-            activationReady = activationReady,
-            onDismiss = { showQrSheet = false },
-            onResetPairing = onResetPairing
-        )
-    }
-}
-
-@Composable
-private fun MinimalMenuRow(
-    icon: ImageVector,
-    overline: String,
-    title: String,
-    subtitle: String,
-    statusDotColor: Color?,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        color = CardBg,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, Color(0xFFE9ECF2)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(SubtleRowBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = TextPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = overline,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextSecondary,
-                    letterSpacing = 0.6.sp
-                )
-                Text(
-                    text = title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (statusDotColor != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor)
-                        )
-                    }
-                    Text(
-                        text = subtitle,
-                        fontSize = 12.sp,
-                        color = TextSecondary
-                    )
-                }
-            }
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = null,
-                tint = TextSecondary
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PairingQrBottomSheet(
+internal fun PairingQrBottomSheet(
     identity: HostIdentity,
     serviceState: HostServiceState,
     activationReady: Boolean,
@@ -757,7 +339,7 @@ private fun PairingQrBottomSheet(
                     }
                 }
             } else {
-                Text("尚未填写信令服地址，请先在设置中完成配置。", color = AccentAmber, fontSize = 13.sp)
+                Text("尚未填写信令服务地址，请先在设置中完成配置。", color = AccentAmber, fontSize = 13.sp)
             }
         }
     }
@@ -992,7 +574,7 @@ private fun OnboardingWizardScreen(
     }
 
     Scaffold(
-        containerColor = CanvasBg
+        containerColor = Color.Transparent
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -1023,15 +605,16 @@ private fun OnboardingWizardScreen(
                     Text("直接进主页", color = TextSecondary)
                 }
             }
-            LinearProgressIndicator(
-                progress = { (step + 1) / 4f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(999.dp)),
-                color = HeroCardBg,
-                trackColor = Color(0xFFE2E8F0)
-            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                repeat(4) { index ->
+                    val shade = when {
+                        index < step -> AccentGreen
+                        index == step -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    }
+                    Spacer(Modifier.weight(1f).height(6.dp).background(shade, CircleShape))
+                }
+            }
 
             Spacer(Modifier.height(22.dp))
 
@@ -1052,8 +635,8 @@ private fun OnboardingWizardScreen(
                         )
                         Surface(
                             color = CardBg,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, Color(0xFFE9ECF2))
+                            shape = RoundedCornerShape(24.dp),
+                            border = BorderStroke(1.dp, BorderColor)
                         ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 WorkerFields(worker)
@@ -1079,7 +662,7 @@ private fun OnboardingWizardScreen(
 
                         if (activationReady) {
                             Surface(
-                                color = Color(0xFFDCFCE7),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -1091,7 +674,7 @@ private fun OnboardingWizardScreen(
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = AccentGreen)
                                     Text(
                                         text = "已激活完成（$activeBackendName），可直接进入下一步！",
-                                        color = Color(0xFF166534),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 14.sp
                                     )
@@ -1101,8 +684,8 @@ private fun OnboardingWizardScreen(
                             // Option A: Built-in Wireless Debugging (No extra app needed)
                             Surface(
                                 color = CardBg,
-                                shape = RoundedCornerShape(20.dp),
-                                border = BorderStroke(1.dp, Color(0xFFE9ECF2))
+                                shape = RoundedCornerShape(24.dp),
+                                border = BorderStroke(1.dp, BorderColor)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -1153,14 +736,14 @@ private fun OnboardingWizardScreen(
                                             lineHeight = 19.sp
                                         )
                                         Surface(
-                                            color = Color(0xFFFEF3C7),
+                                            color = AccentAmber.copy(alpha = .10f),
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
                                                 text = "小米澎湃 OS 如能看却点不动，检查开发者选项里的「USB 调试（安全设置）」。",
                                                 fontSize = 12.sp,
-                                                color = Color(0xFF92400E),
+                                                color = AccentAmber,
                                                 modifier = Modifier.padding(10.dp)
                                             )
                                         }
@@ -1182,7 +765,7 @@ private fun OnboardingWizardScreen(
                                     }
 
                                     if (pairingStatus.isNotEmpty()) {
-                                        Text(pairingStatus, fontSize = 13.sp, color = AccentBlue)
+                                        Text(pairingStatus, fontSize = 13.sp, color = AccentGreen)
                                     }
 
                                     ExpandRow("找不到配对通知？展开手动配对", showManualAdb) {
@@ -1251,7 +834,7 @@ private fun OnboardingWizardScreen(
                                                 }
                                             }
                                             if (adbStatusMsg.isNotEmpty()) {
-                                                Text(adbStatusMsg, fontSize = 12.sp, color = AccentBlue)
+                                                Text(adbStatusMsg, fontSize = 12.sp, color = AccentGreen)
                                             }
                                         }
                                     }
@@ -1260,8 +843,8 @@ private fun OnboardingWizardScreen(
 
                             Surface(
                                 color = CardBg,
-                                shape = RoundedCornerShape(20.dp),
-                                border = BorderStroke(1.dp, Color(0xFFE9ECF2))
+                                shape = RoundedCornerShape(24.dp),
+                                border = BorderStroke(1.dp, BorderColor)
                             ) {
                                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                                     ExpandRow("方式二 · 已有 Shizuku？（可选）", showShizuku) {
@@ -1364,7 +947,7 @@ private fun OnboardingWizardScreen(
                         Surface(
                             color = CardBg,
                             shape = RoundedCornerShape(24.dp),
-                            border = BorderStroke(1.dp, Color(0xFFE9ECF2)),
+                            border = BorderStroke(1.dp, BorderColor),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -1379,7 +962,7 @@ private fun OnboardingWizardScreen(
                                     Image(
                                         bitmap = qrBitmap.asImageBitmap(),
                                         contentDescription = "PocketLink Pairing QR",
-                                        modifier = Modifier.size(220.dp)
+                                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White).padding(10.dp).size(220.dp)
                                     )
                                 } else {
                                     Text("请先返回第 1 步填写信令地址", color = AccentAmber)
@@ -1457,7 +1040,7 @@ private fun OnboardingWizardScreen(
                     if (worker.checking) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.dp
                         )
                     } else {
@@ -1488,8 +1071,8 @@ private fun WizardActionCard(
 ) {
     Surface(
         color = CardBg,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, if (done) Color(0xFFBBF7D0) else Color(0xFFE9ECF2)),
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, if (done) AccentGreen.copy(alpha = .54f) else BorderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1517,8 +1100,21 @@ private fun WizardActionCard(
 }
 
 // ============================================================================
-// 3. Clean Settings Screen (Tucked Behind Top-Right Gear Button)
+// 3. Device settings
 // ============================================================================
+
+@Composable
+private fun SettingHeading(index: String, title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(28.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(index, color = MaterialTheme.colorScheme.onSecondaryContainer, fontWeight = FontWeight.Bold,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp)
+        }
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1547,12 +1143,13 @@ private fun SettingsPageScreen(
     var saving by remember { mutableStateOf(false) }
     val statusTip = worker.error ?: worker.hint
     var showResetConfirm by remember { mutableStateOf(false) }
+    BackHandler(onBack = onBack)
 
     Scaffold(
-        containerColor = CanvasBg,
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = CanvasBg),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 title = { Text("设置", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -1574,11 +1171,11 @@ private fun SettingsPageScreen(
             // Section 1: Connection
             Surface(
                 color = CardBg,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, Color(0xFFE9ECF2))
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, BorderColor)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("连接与设备", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    SettingHeading("01", "连接与设备")
                     WorkerFields(worker)
                     OutlinedTextField(
                         value = deviceName,
@@ -1598,7 +1195,7 @@ private fun SettingsPageScreen(
                         Text(if (worker.checking && !saving) "验证中…" else "测试网址和口令")
                     }
                     if (!saving && statusTip.isNotEmpty()) {
-                        Text(statusTip, fontSize = 13.sp, color = if (worker.error == null) AccentBlue else AccentRed)
+                        Text(statusTip, fontSize = 13.sp, color = if (worker.error == null) AccentGreen else AccentRed)
                     }
                 }
             }
@@ -1606,12 +1203,12 @@ private fun SettingsPageScreen(
             // Section 2: Simple One-Tap Quality Preset
             Surface(
                 color = CardBg,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, Color(0xFFE9ECF2))
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, BorderColor)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("默认远控画质", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingHeading("02", "默认远控画质")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         QUALITY_PRESETS.forEachIndexed { idx, preset ->
                             FilterChip(
                                 selected = selectedPresetIdx == idx,
@@ -1631,12 +1228,12 @@ private fun SettingsPageScreen(
             // Section 3: Activation & Maintenance
             Surface(
                 color = CardBg,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, Color(0xFFE9ECF2))
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, BorderColor)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("激活方式与维护", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingHeading("03", "激活方式与维护")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("auto" to "自动", "shizuku" to "Shizuku", "wireless_adb" to "无线调试").forEach { (id, label) ->
                             FilterChip(
                                 selected = preferredBackend == id,
@@ -1712,7 +1309,7 @@ private fun SettingsPageScreen(
             }
 
             if (saving && statusTip.isNotEmpty()) {
-                Text(statusTip, fontSize = 13.sp, color = if (worker.error == null) AccentBlue else AccentRed)
+                Text(statusTip, fontSize = 13.sp, color = if (worker.error == null) AccentGreen else AccentRed)
             }
 
             Text(
@@ -1746,10 +1343,4 @@ private fun SettingsPageScreen(
             }
         )
     }
-}
-
-private fun formatDuration(totalSec: Long): String {
-    val mins = totalSec / 60
-    val secs = totalSec % 60
-    return if (mins > 0) "%d:%02d".format(mins, secs) else "${secs} sec"
 }

@@ -17,6 +17,8 @@ import com.pocketlink.host.scrcpy.ScrcpyDeviceMessageReader
 import com.pocketlink.host.scrcpy.ScrcpyVideoConfig
 import com.pocketlink.host.scrcpy.ScrcpyVideoPacket
 import com.pocketlink.host.scrcpy.ScrcpyVideoReader
+import com.pocketlink.host.service.HostDashboard
+import com.pocketlink.host.service.LockClockSampler
 import com.pocketlink.host.service.NotificationRingBuffer
 import com.pocketlink.host.service.SyncedNotificationItem
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +91,9 @@ class WebRtcHostSession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val closed = AtomicBoolean(false)
+    private val usageToken = Any()
+    private val usageStarted = AtomicBoolean(false)
+    private val clockSampler = LockClockSampler(context, usageToken)
     private val dcAuthenticated = AtomicBoolean(false)
     private val hostAuthNonce = PairCrypto.randomHex(16)
     private val clipboardSeq = AtomicLong(1L)
@@ -358,6 +363,12 @@ class WebRtcHostSession(
         val writer = controlWriter
 
         when (type) {
+            "dashboard_request" -> {
+                // Keep snapshots off signaling and do not push new data to older controllers.
+                if (!closed.get()) {
+                    sendControlJson(HostDashboard.packet(obj.optLong("knownClock", 0L), notificationSyncEnabled))
+                }
+            }
             "key" -> {
                 if (writer == null) return
                 val keycode = obj.optInt("keycode", -1)
@@ -570,6 +581,17 @@ class WebRtcHostSession(
                         data = packet.data
                     )
 
+                    if (dcAuthenticated.get() && !closed.get()) {
+                        if (usageStarted.compareAndSet(false, true)) {
+                            HostDashboard.started(usageToken)
+                            if (closed.get()) HostDashboard.stopped(usageToken)
+                        }
+                        if (packet.isKeyFrame && HostDashboard.state.value.captureEnabled) {
+                            runCatching {
+                                clockSampler.offer(scope, currentWidth, currentHeight, lastConfigFrame, packet.data)
+                            }
+                        }
+                    }
                     windowFrames++
                     windowBytes += packet.data.size
                     val now = System.currentTimeMillis()
@@ -647,6 +669,7 @@ class WebRtcHostSession(
 
     fun close(reason: String) {
         if (!closed.compareAndSet(false, true)) return
+        HostDashboard.stopped(usageToken)
         NotificationRingBuffer.removeListener(notifListener)
         stopScrcpyInternal()
         runCatching { videoChannel?.close() }

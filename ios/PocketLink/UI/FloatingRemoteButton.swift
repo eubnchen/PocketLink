@@ -1,8 +1,9 @@
+import PocketLinkCore
 import SwiftUI
 import UIKit
 
-/// Lives in the flexible space above the typing bar, so the iOS keyboard,
-/// rotation and input bar all resize the same area without changing the dock.
+/// The available space tracks the typing bar, keyboard and orientation. Store the
+/// dock as a fraction so showing the keyboard never overwrites the chosen position.
 struct FloatingRemoteButton: View {
     let connected: Bool
     let hasNotifications: Bool
@@ -11,92 +12,70 @@ struct FloatingRemoteButton: View {
     let recents: () -> Void
     let menu: () -> Void
 
-    @AppStorage("pl_seen_floating_gestures_v2") private var seenHint = false
+    @AppStorage("pl_seen_floating_gestures_v3") private var seenHint = false
+    @AppStorage("pl_ball_trailing") private var trailing = true
+    @AppStorage("pl_ball_height_fraction") private var heightFraction = 0.62
     @State private var showHint = false
-    @State private var dock = FloatingDock()
     @State private var translation = CGSize.zero
-    @State private var phase = HoldPhase.idle
-    @State private var progress: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
+            let dock = FloatingDock(trailing: trailing, yFraction: CGFloat(heightFraction))
             let center = dock.center(in: geo.size, offset: translation)
-            ZStack(alignment: .topTrailing) {
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Circle().stroke(.white.opacity(0.35), lineWidth: 1))
-                    .overlay {
-                        if phase == .moving {
-                            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
-                                .font(.headline)
-                                .foregroundStyle(.cyan)
-                        } else {
-                            Circle().fill(.white.opacity(0.9)).frame(width: 18, height: 18)
-                        }
-                    }
-                    .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
-                if hasNotifications {
-                    Circle().fill(.red).frame(width: 10, height: 10)
-                        .offset(x: -2, y: 2)
-                }
-            }
-            .frame(width: 48, height: 48)
-            .overlay {
-                if phase != .idle {
-                    Circle()
-                        .trim(from: 0, to: phase == .moving ? 1 : progress)
-                        .stroke(phase == .menuReady ? Color.green : Color.cyan,
-                                style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-            }
-            .overlay {
-                // Keep recognizers on the 48 pt target, not the full-screen position wrapper.
-                BallGestures(
-                    home: { navigate(home) },
-                    recents: { navigate(recents) },
-                    phaseChanged: updatePhase,
-                    moved: { translation = $0 },
-                    finished: { result in
-                        phase = .idle
-                        progress = 0
-                        if case .move(let delta) = result {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                dock.move(in: geo.size, offset: delta)
+            let rest = dock.center(in: geo.size, offset: .zero)
+            ball
+                .frame(width: 48, height: 48)
+                .overlay {
+                    // Keep all recognizers on the small target so touches elsewhere,
+                    // including Android's edge-back gestures, reach TouchOverlayView.
+                    BallGestures(
+                        home: { navigate(home) },
+                        recents: { navigate(recents) },
+                        headroom: rest.y,
+                        moved: { delta in
+                            showHint = false
+                            translation = delta
+                        },
+                        finished: { result in
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
+                                if case .move(let delta) = result {
+                                    let target = dock.center(in: geo.size, offset: delta)
+                                    trailing = target.x >= geo.size.width / 2
+                                    if geo.size.height > 56 {
+                                        heightFraction = Double((target.y - 28) / (geo.size.height - 56))
+                                    }
+                                }
                                 translation = .zero
                             }
-                        } else {
-                            translation = .zero
-                            if case .menu = result { menu() }
+                            if case .menu = result { openMenu() }
                         }
-                    }
-                )
-            }
-            .overlay(alignment: dock.trailing ? .trailing : .leading) {
-                if let hint {
-                    Text(hint)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 12))
-                        .frame(width: max(0, min(240, geo.size.width - 68)),
-                               alignment: dock.trailing ? .trailing : .leading)
-                        .fixedSize(horizontal: true, vertical: true)
-                        .offset(x: dock.trailing ? -58 : 58)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    )
                 }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("悬浮圆点")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint("返回安卓桌面，更多操作可选择多任务和远控面板")
-            .accessibilityAction { navigate(home) }
-            .accessibilityAction(named: "多任务") { navigate(recents) }
-            .accessibilityAction(named: "远控面板") { menu() }
-            .position(center)
+                .overlay(alignment: trailing ? .trailing : .leading) {
+                    if showHint {
+                        Text("单击回桌面 · 双击多任务\n直接拖动 · 快速上滑打开菜单")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 14))
+                            .frame(width: max(0, min(240, geo.size.width - 68)),
+                                   alignment: trailing ? .trailing : .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .offset(x: trailing ? -58 : 58)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("悬浮圆点")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("返回安卓桌面，更多操作可选择多任务和远控面板")
+                .accessibilityAction { navigate(home) }
+                .accessibilityAction(named: "多任务") { navigate(recents) }
+                .accessibilityAction(named: "远控面板") { openMenu() }
+                .position(center)
         }
         .task(id: connected) {
             showHint = connected && !seenHint
@@ -109,29 +88,32 @@ struct FloatingRemoteButton: View {
         }
     }
 
-    private var hint: String? {
-        switch phase {
-        case .idle:
-            return showHint ? "单击回桌面 · 双击多任务\n按住 3 秒打开菜单，5 秒拖动" : nil
-        case .pressing: return "按住 3 秒打开菜单，5 秒拖动"
-        case .menuReady: return "松开打开菜单，继续按住可拖动"
-        case .moving: return nil
+    private var ball: some View {
+        ZStack(alignment: .topTrailing) {
+            Circle()
+                .fill(.ultraThinMaterial)
+                .overlay(Circle().fill(.black.opacity(0.35)))
+                .overlay(Circle().strokeBorder(.white.opacity(0.42), lineWidth: 1))
+                .overlay {
+                    Circle().fill(.white.opacity(0.28)).frame(width: 25, height: 25)
+                    Circle().fill(.white.opacity(0.94)).frame(width: 17, height: 17)
+                }
+                .frame(width: 42, height: 42)
+                .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
+            if hasNotifications {
+                Circle().fill(.red).frame(width: 10, height: 10)
+                    .overlay(Circle().strokeBorder(.white, lineWidth: 1))
+                    .offset(x: -1, y: 1)
+            }
         }
+        .opacity(translation == .zero ? 0.87 : 1)
     }
 
-    private func updatePhase(_ next: HoldPhase) {
-        phase = next
+    private func openMenu() {
         showHint = false
-        switch next {
-        case .pressing:
-            withAnimation(.linear(duration: HoldPhase.untilMenu)) { progress = 1 }
-        case .menuReady:
-            feedback()
-            withAnimation(.linear(duration: HoldPhase.untilMove)) { progress = 0 }
-        case .moving:
-            feedback()
-        case .idle: break
-        }
+        seenHint = true
+        feedback()
+        menu()
     }
 
     private func navigate(_ action: () -> Void) {
@@ -147,8 +129,8 @@ struct FloatingRemoteButton: View {
 }
 
 private struct FloatingDock {
-    var trailing = true
-    var yFraction: CGFloat = 0.62
+    let trailing: Bool
+    let yFraction: CGFloat
 
     func center(in size: CGSize, offset: CGSize) -> CGPoint {
         let xInset = min(24, size.width / 2)
@@ -160,40 +142,18 @@ private struct FloatingDock {
             y: min(max(y + offset.height, yInset), size.height - yInset)
         )
     }
-
-    mutating func move(in size: CGSize, offset: CGSize) {
-        let point = center(in: size, offset: offset)
-        trailing = point.x >= size.width / 2
-        if size.height > 56 {
-            yFraction = (point.y - 28) / (size.height - 56)
-        }
-    }
 }
 
-private enum HoldPhase {
-    case idle, pressing, menuReady, moving
-
-    static let touchDelay = 0.35
-    static let menuDelay = 3.0
-    static let moveDelay = 5.0
-    static let untilMenu = menuDelay - touchDelay
-    static let untilMove = moveDelay - menuDelay
-}
-private enum HoldResult {
+private enum BallResult {
     case cancelled, menu, move(CGSize)
-
-    static func released(after elapsed: TimeInterval, offset: CGSize?) -> Self {
-        if let offset { return .move(offset) }
-        return (HoldPhase.menuDelay..<HoldPhase.moveDelay).contains(elapsed) ? .menu : .cancelled
-    }
 }
 
 private struct BallGestures: UIViewRepresentable {
     let home: () -> Void
     let recents: () -> Void
-    let phaseChanged: (HoldPhase) -> Void
+    let headroom: CGFloat
     let moved: (CGSize) -> Void
-    let finished: (HoldResult) -> Void
+    let finished: (BallResult) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -203,15 +163,14 @@ private struct BallGestures: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: target, action: #selector(Coordinator.singleTap))
         let double = UITapGestureRecognizer(target: target, action: #selector(Coordinator.doubleTap))
         double.numberOfTapsRequired = 2
-        let hold = UILongPressGestureRecognizer(target: target, action: #selector(Coordinator.hold(_:)))
-        hold.minimumPressDuration = HoldPhase.touchDelay
-        hold.allowableMovement = 20
+        let pan = UIPanGestureRecognizer(target: target, action: #selector(Coordinator.pan(_:)))
+        pan.maximumNumberOfTouches = 1
         tap.require(toFail: double)
-        tap.require(toFail: hold)
-        double.require(toFail: hold)
+        tap.require(toFail: pan)
+        double.require(toFail: pan)
         view.addGestureRecognizer(tap)
         view.addGestureRecognizer(double)
-        view.addGestureRecognizer(hold)
+        view.addGestureRecognizer(pan)
         return view
     }
 
@@ -219,15 +178,9 @@ private struct BallGestures: UIViewRepresentable {
         context.coordinator.control = self
     }
 
-    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
-        coordinator.timer?.cancel()
-    }
-
     @MainActor
     final class Coordinator: NSObject {
         var control: BallGestures
-        var timer: Task<Void, Never>?
-        private var dragOrigin: CGPoint?
         private var started: TimeInterval = 0
 
         init(_ control: BallGestures) { self.control = control }
@@ -235,39 +188,29 @@ private struct BallGestures: UIViewRepresentable {
         @objc func singleTap() { control.home() }
         @objc func doubleTap() { control.recents() }
 
-        @objc func hold(_ sender: UILongPressGestureRecognizer) {
-            let now = ProcessInfo.processInfo.systemUptime
+        @objc func pan(_ sender: UIPanGestureRecognizer) {
+            // The button itself moves under the finger. Use a fixed coordinate space.
+            let window = sender.view?.window
+            let point = sender.translation(in: window)
+            let delta = CGSize(width: point.x, height: point.y)
             switch sender.state {
             case .began:
-                started = now - sender.minimumPressDuration
-                dragOrigin = nil
-                control.phaseChanged(.pressing)
-                timer = Task { [weak self, weak sender] in
-                    do {
-                        try await Task.sleep(for: .seconds(HoldPhase.untilMenu))
-                        self?.control.phaseChanged(.menuReady)
-                        try await Task.sleep(for: .seconds(HoldPhase.untilMove))
-                        guard let sender else { return }
-                        self?.dragOrigin = sender.location(in: nil)
-                        self?.control.phaseChanged(.moving)
-                    } catch { }
-                }
+                started = ProcessInfo.processInfo.systemUptime
+                control.moved(delta)
             case .changed:
-                if let delta = offset(of: sender) { control.moved(delta) }
+                control.moved(delta)
             case .ended:
-                timer?.cancel()
-                control.finished(.released(after: now - started, offset: offset(of: sender)))
+                let open = RemoteBallGesture.opensMenu(
+                    translation: delta,
+                    velocity: sender.velocity(in: window),
+                    elapsed: ProcessInfo.processInfo.systemUptime - started,
+                    headroom: control.headroom
+                )
+                control.finished(open ? .menu : .move(delta))
             case .cancelled, .failed:
-                timer?.cancel()
                 control.finished(.cancelled)
             default: break
             }
-        }
-
-        private func offset(of sender: UILongPressGestureRecognizer) -> CGSize? {
-            guard let origin = dragOrigin else { return nil }
-            let point = sender.location(in: nil)
-            return CGSize(width: point.x - origin.x, height: point.y - origin.y)
         }
     }
 }

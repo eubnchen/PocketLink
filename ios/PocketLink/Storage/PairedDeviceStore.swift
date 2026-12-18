@@ -29,11 +29,15 @@ final class PairedDeviceStore: ObservableObject {
         }
         if let decoded = try? JSONDecoder().decode([PairedDevice].self, from: data) {
             devices = decoded
+            DashboardStore.shared.load(decoded.map { $0.id })
         }
     }
 
     func upsert(_ device: PairedDevice) {
         if let idx = devices.firstIndex(where: { $0.id == device.id }) {
+            if devices[idx].pairSecretB64Url != device.pairSecretB64Url {
+                DashboardStore.shared.remove(device.id)
+            }
             devices[idx] = device
         } else {
             devices.insert(device, at: 0)
@@ -42,6 +46,7 @@ final class PairedDeviceStore: ObservableObject {
     }
 
     func remove(id: String) {
+        DashboardStore.shared.remove(id)
         devices.removeAll { $0.id == id }
         save()
     }
