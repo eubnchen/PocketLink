@@ -1,6 +1,7 @@
 package com.pocketlink.host.activation
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -20,6 +21,7 @@ data class HyperOsChecklistState(
     val developerOptionsEnabled: Boolean,
     val batteryOptimizationIgnored: Boolean,
     val notificationPermissionGranted: Boolean,
+    val pairingChannelEnabled: Boolean,
     val notificationListenerEnabled: Boolean,
     val shizukuRunning: Boolean,
     val shizukuGranted: Boolean,
@@ -29,6 +31,7 @@ data class HyperOsChecklistState(
 class ActivationManager(private val context: Context) {
     val shizuku = ShizukuBackend(context)
     val wirelessAdb = WirelessAdbBackend(context)
+    private val notifications = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     private val _preferredMode = MutableStateFlow("auto") // auto | shizuku | wireless_adb
     val preferredMode: StateFlow<String> = _preferredMode.asStateFlow()
@@ -63,7 +66,7 @@ class ActivationManager(private val context: Context) {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val batteryIgnored = pm.isIgnoringBatteryOptimizations(context.packageName)
 
-        val notifPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
         } else {
@@ -88,7 +91,8 @@ class ActivationManager(private val context: Context) {
         return HyperOsChecklistState(
             developerOptionsEnabled = devEnabled,
             batteryOptimizationIgnored = batteryIgnored,
-            notificationPermissionGranted = notifPerm,
+            notificationPermissionGranted = runtimeGranted && notifications.areNotificationsEnabled(),
+            pairingChannelEnabled = wirelessAdb.pairingChannelEnabled,
             notificationListenerEnabled = notifListener,
             shizukuRunning = shizukuRunning,
             shizukuGranted = shizukuGranted,
@@ -147,6 +151,29 @@ class ActivationManager(private val context: Context) {
             }
             runCatching { context.startActivity(fallback) }
         }
+    }
+
+    fun openNotificationSettings(forPairing: Boolean = false): Boolean {
+        fun open(action: String) = runCatching {
+            context.startActivity(Intent(action).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                if (action == Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS) {
+                    putExtra(Settings.EXTRA_CHANNEL_ID, WirelessAdbBackend.PAIRING_CHANNEL_ID)
+                }
+            })
+        }.isSuccess
+
+        if (forPairing && notifications.areNotificationsEnabled() && !wirelessAdb.pairingChannelEnabled &&
+            open(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        ) return true
+        if (open(Settings.ACTION_APP_NOTIFICATION_SETTINGS)) return true
+        return runCatching {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                data = Uri.parse("package:${context.packageName}")
+            })
+        }.isSuccess
     }
 
     fun openNotificationListenerSettings() {

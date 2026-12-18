@@ -1,7 +1,5 @@
 package com.pocketlink.host.ui
 
-import android.content.Intent
-import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -68,6 +66,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -968,29 +967,28 @@ private fun OnboardingWizardScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var step by remember { mutableIntStateOf(startStep) }
+    var step by rememberSaveable { mutableIntStateOf(startStep) }
     val stepScroll = rememberScrollState()
     LaunchedEffect(step) { stepScroll.scrollTo(0) }
     val worker = remember(identity) { WorkerDraft(identity) }
     val serviceState by HostServiceController.state.collectAsState()
 
     // Step 2 state (Wireless ADB manual fallback)
-    val discoveredPort by activationManager.wirelessAdb.discoveredPairingPort.collectAsState()
     val pairingStatus by activationManager.wirelessAdb.lastPairingResult.collectAsState()
     var showShizuku by remember { mutableStateOf(false) }
-    var showManualAdb by remember { mutableStateOf(false) }
-    var manualPort by remember { mutableStateOf("") }
-    var manualCode by remember { mutableStateOf("") }
-    var adbStatusMsg by remember { mutableStateOf("") }
+    var showManualAdb by rememberSaveable(step) { mutableStateOf(false) }
+    // Keep manual entries independent of discovery. Never save the code across recreation.
+    var manualPort by remember(step) { mutableStateOf("") }
+    var manualCode by remember(step) { mutableStateOf("") }
+    var adbStatusMsg by remember(step) { mutableStateOf("") }
 
     LaunchedEffect(pairingStatus) {
         if (pairingStatus == "无线调试已就绪") onRefreshStatus()
     }
 
-    LaunchedEffect(discoveredPort) {
-        if (discoveredPort != null) {
-            manualPort = discoveredPort.toString()
-        }
+    // System settings must be able to stay in the foreground while we wait for the code.
+    LaunchedEffect(activationReady) {
+        if (activationReady) activationManager.wirelessAdb.cancelPairingIfActive()
     }
 
     Scaffold(
@@ -1015,7 +1013,13 @@ private fun OnboardingWizardScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = TextSecondary
                 )
-                TextButton(onClick = onFinish, enabled = !worker.checking) {
+                TextButton(
+                    onClick = {
+                        if (step == 1) activationManager.wirelessAdb.cancelPairingIfActive()
+                        onFinish()
+                    },
+                    enabled = !worker.checking
+                ) {
                     Text("直接进主页", color = TextSecondary)
                 }
             }
@@ -1119,12 +1123,30 @@ private fun OnboardingWizardScreen(
                                         ) {
                                             Text("前往「关于手机」开启开发者选项")
                                         }
+                                    } else if (!checklist.notificationPermissionGranted || !checklist.pairingChannelEnabled) {
+                                        Text(
+                                            text = "在通知栏输入配对码需要允许通知。也可以直接展开下方的手动配对。",
+                                            fontSize = 13.sp, color = TextSecondary
+                                        )
+                                        Button(
+                                            onClick = {
+                                                if (!activationManager.openNotificationSettings(forPairing = true)) {
+                                                    onRequestNotificationPermission()
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                if (!checklist.notificationPermissionGranted) "去允许应用通知"
+                                                else "去开启「无线调试自配对」通知"
+                                            )
+                                        }
                                     } else {
                                         Text(
-                                            text = "1. 连接 Wi-Fi。点下方按钮，在开发者选项里开启「无线调试」，再点这一行进入详情。\n" +
-                                                "2. 点「使用配对码配对设备」或「输入配对码配对设备」。记住 6 位数字，保持弹窗打开。\n" +
-                                                "3. 从屏幕左上角下拉通知栏，展开 PocketLink 的配对通知，点「输入配对码」，填 6 位数字，按箭头发送。\n" +
-                                                "4. 收到成功提示后返回 PocketLink，点「下一步」。",
+                                            text = "1. 连上 Wi-Fi，点下方「开始配对」。应用会先发通知，再打开开发者选项。\n" +
+                                                "2. 开启「无线调试」，点这一行，再点「输入配对码配对设备」或「使用配对码配对设备」。保持弹窗打开。\n" +
+                                                "3. 从左上角下拉，展开 PocketLink 通知，点输入按钮。已识别端口就填 6 位码，否则输入「端口 空格 6位码」。点箭头发送，成功后返回。\n" +
+                                                "端口取弹窗里 IP 地址冒号后的数字，别用无线调试主页的端口。",
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 13.sp,
                                             color = TextSecondary,
@@ -1142,26 +1164,20 @@ private fun OnboardingWizardScreen(
                                                 modifier = Modifier.padding(10.dp)
                                             )
                                         }
-                                        if (!checklist.notificationPermissionGranted) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                                    runCatching { context.startActivity(intent) }
-                                                        .onFailure { onRequestNotificationPermission() }
-                                                },
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) { Text("先允许通知，才能在下拉栏输入配对码") }
-                                        }
                                         Button(
                                             onClick = {
-                                                activationManager.wirelessAdb.startPairingDiscovery()
-                                                activationManager.openDeveloperOptions()
+                                                adbStatusMsg = ""
+                                                if (activationManager.wirelessAdb.startPairingDiscovery()) {
+                                                    activationManager.openDeveloperOptions()
+                                                } else {
+                                                    showManualAdb = true
+                                                    onRefreshStatus()
+                                                }
                                             },
                                             shape = RoundedCornerShape(999.dp),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("前往开发者选项，开启无线调试")
+                                            Text("开始配对，前往开发者选项")
                                         }
                                     }
 
@@ -1176,9 +1192,15 @@ private fun OnboardingWizardScreen(
                                     AnimatedVisibility(visible = showManualAdb) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Text(
-                                                "先确认已允许通知。手动配对请用分屏或小窗，保持配对弹窗打开。端口填弹窗里 IP 地址冒号后的数字，别用无线调试主页的端口。重新打开后请更新端口和配对码。",
+                                                "无需通知。把 PocketLink 放进小窗或分屏，在「无线调试」中点「输入配对码配对设备」，保持弹窗打开。\n" +
+                                                    "填弹窗里 IP 地址冒号后的端口和 6 位码，别用无线调试主页的端口。重开弹窗后两项都要更新。",
                                                 fontSize = 13.sp, color = TextSecondary
                                             )
+                                            if (checklist.developerOptionsEnabled) {
+                                                TextButton(onClick = { activationManager.openDeveloperOptions() }) {
+                                                    Text("打开开发者选项（手动配对）")
+                                                }
+                                            }
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 OutlinedTextField(
                                                     value = manualPort,
@@ -1204,10 +1226,12 @@ private fun OnboardingWizardScreen(
                                                         if (port == null || port !in 1..65535) {
                                                             adbStatusMsg = "请输入有效端口号"
                                                         } else {
+                                                            val code = manualCode
+                                                            manualPort = ""
+                                                            manualCode = ""
+                                                            adbStatusMsg = ""
                                                             scope.launch {
-                                                                adbStatusMsg = ""
-                                                                activationManager.wirelessAdb.pairWithCode(port, manualCode)
-                                                                manualCode = ""
+                                                                activationManager.wirelessAdb.pairWithCode(port, code)
                                                                 onRefreshStatus()
                                                             }
                                                         }
@@ -1304,7 +1328,11 @@ private fun OnboardingWizardScreen(
                             title = "3. 允许常驻通知",
                             subtitle = "安卓系统要求后台保活服务显示一条常驻状态栏通知",
                             buttonText = if (checklist.notificationPermissionGranted) "已允许" else "去授权",
-                            onClick = onRequestNotificationPermission
+                            onClick = {
+                                if (!activationManager.openNotificationSettings()) {
+                                    onRequestNotificationPermission()
+                                }
+                            }
                         )
                     }
 
@@ -1377,7 +1405,10 @@ private fun OnboardingWizardScreen(
             ) {
                 if (step > 0) {
                     OutlinedButton(
-                        onClick = { step-- },
+                        onClick = {
+                            if (step == 1) activationManager.wirelessAdb.cancelPairingIfActive()
+                            step--
+                        },
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.height(50.dp)
                     ) {
@@ -1409,7 +1440,10 @@ private fun OnboardingWizardScreen(
                                     step = 1
                                 }
                             }
-                            1 -> step = 2
+                            1 -> {
+                                activationManager.wirelessAdb.cancelPairingIfActive()
+                                step = 2
+                            }
                             2 -> step = 3
                             3 -> onFinish()
                         }
