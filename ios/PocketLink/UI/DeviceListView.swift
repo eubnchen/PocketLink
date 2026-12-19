@@ -152,7 +152,8 @@ struct DeviceListView: View {
     }
 
     private func connectRow(_ device: PairedDevice) -> some View {
-        let wake = settings.requireBiometrics && settings.wakeAfterBiometrics
+        let conditional = settings.biometricMode == .whenLocked
+        let wake = conditional || (settings.requireBiometrics && settings.wakeAfterBiometrics)
         return HStack(spacing: 7) {
             Button { launch = Launch(device: device, wake: wake) } label: {
                 HStack(spacing: 10) {
@@ -160,7 +161,7 @@ struct DeviceListView: View {
                         Text(device.name)
                             .font(.headline.weight(.bold))
                             .lineLimit(2)
-                        Text((wake ? "\(ControlAccess.name) 连接并唤醒" : "点击立即连接") + " · " + settings.defaultQuality.label)
+                        Text((conditional ? "锁屏时验证" : (wake ? "验证并唤醒" : "点击立即连接")) + " · " + settings.defaultQuality.label)
                             .font(.caption2)
                             .foregroundStyle(DashboardInk.graphite)
                             .lineLimit(2)
@@ -181,12 +182,12 @@ struct DeviceListView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(wake ? "验证身份并唤醒安卓锁屏" : "立即连接")
+            .accessibilityHint(conditional ? "连接后按安卓锁屏状态验证" : "立即连接")
             Menu {
                 Button {
                     launch = Launch(device: device, wake: true)
                 } label: {
-                    Label("\(ControlAccess.name) 连接并唤醒", systemImage: ControlAccess.name == "面容 ID" ? "faceid" : "lock.open")
+                    Label(settings.requireBiometrics ? "验证后连接并唤醒" : "锁屏时验证并唤醒", systemImage: ControlAccess.name == "面容 ID" ? "faceid" : "lock.open")
                 }
                 Button {
                     launch = Launch(device: device, wake: false)

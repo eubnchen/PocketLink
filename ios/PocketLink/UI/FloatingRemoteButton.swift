@@ -12,11 +12,12 @@ struct FloatingRemoteButton: View {
     let recents: () -> Void
     let menu: () -> Void
 
-    @AppStorage("pl_seen_floating_gestures_v3") private var seenHint = false
+    @AppStorage("pl_seen_floating_gestures_v4") private var seenHint = false
     @AppStorage("pl_ball_trailing") private var trailing = true
     @AppStorage("pl_ball_height_fraction") private var heightFraction = 0.62
     @State private var showHint = false
     @State private var translation = CGSize.zero
+    @State private var moving = false
 
     var body: some View {
         GeometryReader { geo in
@@ -32,11 +33,16 @@ struct FloatingRemoteButton: View {
                         home: { navigate(home) },
                         recents: { navigate(recents) },
                         headroom: rest.y,
-                        moved: { delta in
+                        beganMoving: {
                             showHint = false
+                            moving = true
+                            feedback()
+                        },
+                        moved: { delta in
                             translation = delta
                         },
                         finished: { result in
+                            moving = false
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
                                 if case .move(let delta) = result {
                                     let target = dock.center(in: geo.size, offset: delta)
@@ -53,7 +59,7 @@ struct FloatingRemoteButton: View {
                 }
                 .overlay(alignment: trailing ? .trailing : .leading) {
                     if showHint {
-                        Text("单击回桌面 · 双击多任务\n直接拖动 · 快速上滑打开菜单")
+                        Text("单击回桌面 · 双击多任务\n上拉打开菜单 · 长按后拖动")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.leading)
@@ -106,7 +112,8 @@ struct FloatingRemoteButton: View {
                     .offset(x: -1, y: 1)
             }
         }
-        .opacity(translation == .zero ? 0.87 : 1)
+        .scaleEffect(moving ? 1.14 : 1)
+        .opacity(moving ? 1 : 0.87)
     }
 
     private func openMenu() {
@@ -152,64 +159,101 @@ private struct BallGestures: UIViewRepresentable {
     let home: () -> Void
     let recents: () -> Void
     let headroom: CGFloat
+    let beganMoving: () -> Void
     let moved: (CGSize) -> Void
     let finished: (BallResult) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        let target = context.coordinator
-        let tap = UITapGestureRecognizer(target: target, action: #selector(Coordinator.singleTap))
-        let double = UITapGestureRecognizer(target: target, action: #selector(Coordinator.doubleTap))
-        double.numberOfTapsRequired = 2
-        let pan = UIPanGestureRecognizer(target: target, action: #selector(Coordinator.pan(_:)))
-        pan.maximumNumberOfTouches = 1
-        tap.require(toFail: double)
-        tap.require(toFail: pan)
-        double.require(toFail: pan)
-        view.addGestureRecognizer(tap)
-        view.addGestureRecognizer(double)
-        view.addGestureRecognizer(pan)
-        return view
+    func makeUIView(context: Context) -> Surface {
+        let surface = Surface()
+        surface.control = self
+        return surface
     }
 
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.control = self
+    func updateUIView(_ view: Surface, context: Context) {
+        view.control = self
     }
 
+    static func dismantleUIView(_ view: Surface, coordinator: Void) {
+        view.reset()
+        view.control = nil
+    }
+
+    // Only this 48pt view owns the touch, including the part of a pull that
+    // leaves its bounds. No recognizer on the full-screen Android touch surface.
     @MainActor
-    final class Coordinator: NSObject {
-        var control: BallGestures
-        private var started: TimeInterval = 0
+    final class Surface: UIView {
+        var control: BallGestures?
+        private var gesture: RemoteBallGesture?
+        private var origin = CGPoint.zero
+        private var holding: Task<Void, Never>?
+        private var singleTap: Task<Void, Never>?
+        private var secondTap = false
 
-        init(_ control: BallGestures) { self.control = control }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let touch = touches.first, let control, let window else { return }
+            origin = touch.location(in: window)
+            gesture = RemoteBallGesture(headroom: min(control.headroom, origin.y))
+            secondTap = singleTap != nil
+            singleTap?.cancel()
+            singleTap = nil
+            holding?.cancel()
+            holding = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(RemoteBallGesture.holdDuration)) }
+                catch { return }
+                guard let self, self.window != nil, self.gesture?.hold() == .beginMove else { return }
+                self.control?.beganMoving()
+            }
+        }
 
-        @objc func singleTap() { control.home() }
-        @objc func doubleTap() { control.recents() }
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            update(touches, ended: false)
+        }
 
-        @objc func pan(_ sender: UIPanGestureRecognizer) {
-            // The button itself moves under the finger. Use a fixed coordinate space.
-            let window = sender.view?.window
-            let point = sender.translation(in: window)
-            let delta = CGSize(width: point.x, height: point.y)
-            switch sender.state {
-            case .began:
-                started = ProcessInfo.processInfo.systemUptime
-                control.moved(delta)
-            case .changed:
-                control.moved(delta)
-            case .ended:
-                let open = RemoteBallGesture.opensMenu(
-                    translation: delta,
-                    velocity: sender.velocity(in: window),
-                    elapsed: ProcessInfo.processInfo.systemUptime - started,
-                    headroom: control.headroom
-                )
-                control.finished(open ? .menu : .move(delta))
-            case .cancelled, .failed:
-                control.finished(.cancelled)
-            default: break
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            holding?.cancel()
+            holding = nil
+            update(touches, ended: true)
+            gesture = nil
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            reset()
+            control?.finished(.cancelled)
+        }
+
+        func reset() {
+            holding?.cancel()
+            holding = nil
+            singleTap?.cancel()
+            singleTap = nil
+            secondTap = false
+            gesture = nil
+        }
+
+        private func update(_ touches: Set<UITouch>, ended: Bool) {
+            guard let touch = touches.first, let window else { return }
+            let point = touch.location(in: window)
+            let delta = CGSize(width: point.x - origin.x, height: point.y - origin.y)
+            guard let action = gesture?.update(delta, ended: ended) else { return }
+            switch action {
+            case .none, .beginMove: break
+            case .menu:
+                reset()
+                control?.finished(.menu)
+            case .drag(let offset): control?.moved(offset)
+            case .drop(let offset): control?.finished(.move(offset))
+            case .tap:
+                if secondTap {
+                    control?.recents()
+                } else {
+                    singleTap = Task { @MainActor [weak self] in
+                        do { try await Task.sleep(for: .seconds(RemoteBallGesture.doubleTapInterval)) }
+                        catch { return }
+                        guard let self else { return }
+                        self.singleTap = nil
+                        if self.window != nil { self.control?.home() }
+                    }
+                }
             }
         }
     }

@@ -221,14 +221,14 @@ struct RemoteControlView: View {
         guard phase == .active, accessTask == nil else { return }
         attempted = true
         if controller.state != .idle { controller.disconnect() }
-        admitted = !settings.requireBiometrics && !wakeOnEntry
+        admitted = !settings.requireBiometrics
         if admitted {
-            controller.connect()
+            controller.connect(checkLock: wakeOnEntry)
             return
         }
         accessTask = Task { @MainActor in
             let reason = wakeOnEntry
-                ? "连接并唤醒 \(device.name)，仅在安卓已允许时收起系统锁屏"
+                ? "已设置每次连接前验证，确认连接并唤醒 \(device.name)"
                 : "验证身份以连接 \(device.name)"
             let accepted = await ControlAccess.verify(reason: reason)
             guard !Task.isCancelled else { return }

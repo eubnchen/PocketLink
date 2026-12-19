@@ -5,11 +5,24 @@ import SwiftUI
 struct RemoteProtectionView: View {
     @ObservedObject var controller: WebRtcController
     let end: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showPicture = false
     @State private var requesting: Task<Void, Never>?
 
+    private var visibleChallenge: UUID? {
+        if controller.lockApproval.phase == .ready {
+            guard scenePhase == .active else { return nil }
+            // An asleep phone may not produce pictures until the user approves waking it.
+            if controller.telemetry.screenOn && controller.screen.waitingForPicture { return nil }
+        }
+        return controller.lockApproval.id
+    }
+
     private var title: String {
         if controller.waking { return "正在唤醒安卓手机" }
+        if controller.lockApproval.phase == .verifying || controller.lockApproval.phase == .ready {
+            return "安卓手机已锁定"
+        }
         switch controller.screen.lock {
         case .authenticationRequired: return "安卓手机需要本机解锁"
         case .showing: return "安卓仍显示锁屏"
@@ -23,7 +36,14 @@ struct RemoteProtectionView: View {
         if controller.dismissRequest != nil { return "安卓系统确认解锁后，实时画面将自动恢复。" }
         switch controller.screen.lock {
         case .authenticationRequired:
-            return "请在安卓手机上完成系统验证。解锁后会自动刷新，iPhone 不会保存或发送锁屏密码。"
+            switch controller.lockApproval.phase {
+            case .ready, .verifying:
+                return "请在 iPhone 确认本次唤醒。安卓系统确认解锁后会自动进入远控。"
+            case .cancelled:
+                return "未通过本机验证，未发出唤醒请求。可重试或结束本次连接。"
+            default:
+                return "请在安卓手机上使用指纹或密码解锁。解锁后将自动恢复画面。"
+            }
         case .showing:
             return "安卓当前无需输入密码。可在 iPhone 验证身份后申请收起锁屏，由安卓系统确认结果。"
         case .unknown:
@@ -72,6 +92,13 @@ struct RemoteProtectionView: View {
                         if let notice = controller.lockNotice ?? controller.toastBanner {
                             Text(notice).font(.footnote).foregroundStyle(.cyan)
                         }
+                        if let challenge = controller.lockApproval.id,
+                           controller.lockApproval.phase == .cancelled {
+                            Button("重新验证\(ControlAccess.name)") {
+                                requesting = Task { await controller.verifyLock(challenge, retry: true) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                         if !controller.waking && controller.screen.canRequestDismissal && controller.dismissRequest == nil {
                             Button("用\(ControlAccess.name)申请收起锁屏") {
                                 requesting = Task { await controller.requestDismissal() }
@@ -86,8 +113,10 @@ struct RemoteProtectionView: View {
                                 .font(.footnote).foregroundStyle(.orange)
                         }
                         HStack {
-                            Button("亮屏唤醒") { controller.wakeDevice() }
-                                .disabled(controller.waking || controller.dismissRequest != nil)
+                            if controller.lockApproval.phase == .idle || controller.lockApproval.phase == .verified {
+                                Button("亮屏唤醒") { controller.wakeDevice() }
+                                    .disabled(controller.waking || controller.dismissRequest != nil)
+                            }
                             Button("刷新画面") {
                                 controller.displayEngine.flushAndAwaitKeyframe()
                                 controller.requestVideoReset()
@@ -109,6 +138,13 @@ struct RemoteProtectionView: View {
         .background(controller.screen.black ? Color.black : Color.black.opacity(0.3))
         .onChange(of: controller.reference == nil) { _, empty in
             if empty { showPicture = false }
+        }
+        .task(id: visibleChallenge) {
+            guard let id = visibleChallenge else { return }
+            // Let the remote lock card appear first. The server may also report a
+            // local unlock while the stream is starting, which cancels this task.
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            await controller.verifyLock(id, retry: false)
         }
         .onDisappear { requesting?.cancel() }
     }

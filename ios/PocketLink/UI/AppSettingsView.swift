@@ -36,7 +36,7 @@ struct AppSettingsView: View {
                             .accessibilityAddTraits(settings.hudStyle == style ? .isSelected : [])
                         }
                         if settings.hudStyle == .floatingBall {
-                            hint("单击回到安卓桌面，双击查看多任务。直接拖动圆点，松手自动贴边。快速上滑打开快捷面板，缓慢上移可调整位置。")
+                            hint("单击回到安卓桌面，双击查看多任务。直接上拉圆点打开菜单。按住约 0.4 秒后拖动，松手自动贴边。")
                         }
                         Divider().overlay(Color.black.opacity(0.11))
                         Toggle("自动同步安卓剪贴板到 iPhone", isOn: $settings.autoCopyRemoteClipboard)
@@ -98,39 +98,43 @@ struct AppSettingsView: View {
 
     private var accessSettings: some View {
         section("远控与隐私", symbol: "lock.shield") {
-            Toggle(isOn: Binding(
-                get: { settings.requireBiometrics },
+            Picker("\(ControlAccess.name)验证时机", selection: Binding(
+                get: { settings.biometricMode },
                 set: requestBiometricChange
             )) {
-                Text("远控前验证\(ControlAccess.name)")
+                ForEach(BiometricMode.allCases, id: \.self) { mode in
+                    Text(mode.rawValue).tag(mode)
+                }
             }
+            .pickerStyle(.menu)
             .disabled(verificationTask != nil)
             if verificationTask != nil {
-                ProgressView("正在验证身份…").font(.caption)
+                ProgressView("正在确认设置…").font(.caption)
             } else if validationFailed {
-                Label("验证未完成，原设置保持不变。请检查本机的\(ControlAccess.name)设置后再试。", systemImage: "info.circle")
-                    .font(.caption)
-                    .foregroundStyle(Color(red: 0.61, green: 0.24, blue: 0.03))
-                    .fixedSize(horizontal: false, vertical: true)
+                Label("未完成验证，原设置保持不变。", systemImage: "info.circle")
+                    .font(.caption).foregroundStyle(.orange)
             }
-            hint("开启后，进入远控或从后台恢复连接时需在 iPhone 上验证身份。")
-            if settings.requireBiometrics {
+            switch settings.biometricMode {
+            case .whenLocked:
+                hint("连接后，只有安卓明确要求密码或指纹时才弹出本机验证。安卓已解锁时直接进入远控。")
+            case .always:
+                hint("每次连接前先验证 iPhone 身份。想在看到安卓锁屏后再验证，请选择「仅安卓要求解锁时」。")
                 Toggle("验证后自动唤醒锁屏", isOn: $settings.wakeAfterBiometrics)
-                hint("连接时只验证一次。安卓已允许解锁时会自动收起锁屏。若仍需 PIN，请在安卓本机验证。此功能不输入密码，也不会处理支付页面。")
-            } else {
-                hint("也可在设备卡片的「…」中选择仅本次验证并唤醒。")
+            case .manual:
+                hint("连接时不自动验证或唤醒。需要时可在设备菜单中选择「锁屏时验证并唤醒」。")
             }
+            hint("面容或指纹验证只授权本次远控唤醒，不会代填安卓 PIN。若安卓仍要求验证，请在手机上完成。")
             Divider().overlay(Color.black.opacity(0.11))
             Toggle("黑屏前画面参考", isOn: $settings.enableFrameReference)
             hint("连接期间仅在内存中暂留约一秒前的可见画面缩略图。黑屏时可查看，30 秒后自动清除。旧画面无法点击，请勿据此输入密码或付款。")
         }
     }
 
-    private func requestBiometricChange(_ enabled: Bool) {
-        guard verificationTask == nil, enabled != settings.requireBiometrics else { return }
+    private func requestBiometricChange(_ mode: BiometricMode) {
+        guard verificationTask == nil, mode != settings.biometricMode else { return }
         validationFailed = false
         verificationTask = Task { @MainActor in
-            let success = await settings.setBiometricRequirement(enabled)
+            let success = await settings.setBiometricMode(mode)
             guard !Task.isCancelled else { return }
             verificationTask = nil
             validationFailed = !success

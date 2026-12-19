@@ -15,6 +15,12 @@ enum RemoteHudStyle: String, CaseIterable, Identifiable {
     }
 }
 
+enum BiometricMode: String, CaseIterable {
+    case whenLocked = "仅安卓要求解锁时"
+    case always = "每次连接前"
+    case manual = "不自动验证"
+}
+
 @MainActor
 final class AppSettingsStore: ObservableObject {
     @AppStorage("pl_default_quality_idx") var defaultQualityIndex: Int = 1 {
@@ -36,6 +42,9 @@ final class AppSettingsStore: ObservableObject {
     @AppStorage("pl_require_biometrics") private(set) var requireBiometrics: Bool = false {
         didSet { objectWillChange.send() }
     }
+    @AppStorage("pl_lock_check_enabled") private var checkAndroidLock: Bool = true {
+        didSet { objectWillChange.send() }
+    }
     @AppStorage("pl_wake_after_biometrics") var wakeAfterBiometrics: Bool = false {
         didSet { objectWillChange.send() }
     }
@@ -43,14 +52,22 @@ final class AppSettingsStore: ObservableObject {
         didSet { objectWillChange.send() }
     }
 
-    /// Verify both directions before changing the stored preference.
-    func setBiometricRequirement(_ enabled: Bool) async -> Bool {
-        guard enabled != requireBiometrics else { return true }
-        let action = enabled ? "开启" : "关闭"
-        let accepted = await ControlAccess.verify(reason: "验证身份以\(action)远控前的本机验证")
-        guard accepted, !Task.isCancelled else { return false }
-        if !enabled { wakeAfterBiometrics = false }
-        requireBiometrics = enabled
+    var biometricMode: BiometricMode {
+        // Keep any explicit app-wide privacy lock until its owner authorizes a change.
+        if requireBiometrics { return .always }
+        return checkAndroidLock ? .whenLocked : .manual
+    }
+
+    func setBiometricMode(_ mode: BiometricMode) async -> Bool {
+        guard mode != biometricMode else { return true }
+        if mode == .always || requireBiometrics {
+            let verified = await ControlAccess.verify(reason: "确认将远控身份验证改为「\(mode.rawValue)」")
+            guard verified, !Task.isCancelled else { return false }
+        }
+        guard !Task.isCancelled else { return false }
+        if mode != .always { wakeAfterBiometrics = false }
+        checkAndroidLock = mode == .whenLocked
+        requireBiometrics = mode == .always
         return true
     }
 

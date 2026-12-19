@@ -220,6 +220,8 @@ Android 将 `scrcpy-server v5.1` 的每个 H.264 访问单元（Annex-B）按单
 
 ---
 
+**iOS v1.3.3 的按需验证**沿用上述协议。启用「仅安卓要求解锁时」后，只有已鉴权通道报告 `auth_required` 时才在远控界面自动发起本机验证。每次连续锁屏仅触发一次。通过后以匹配的 `ping` / `pong` 再确认亮屏及锁屏状态。只有对端明确报告 `showing` 时才能申请收起锁屏。`open`、`unknown` 或断开连接均使旧验证失效。单纯黑屏不能启动验证。
+
 ## 5. `scrcpy-server v5.1` 本地桥接协议对齐（已核对官方 `v5.1` 源码）
 
 - **服务端文件**：`https://github.com/Genymobile/scrcpy/releases/download/v5.1/scrcpy-server-v5.1`
