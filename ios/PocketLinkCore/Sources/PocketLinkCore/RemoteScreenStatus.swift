@@ -15,6 +15,11 @@ public struct RemoteScreenStatus: Equatable, Sendable {
         (lock == nil || lock == .open) && !waitingForPicture && !black
     }
 
+    /// A locked or resynchronizing device should never get the protected-app dialog.
+    public var showsBlackScreenControls: Bool {
+        black && !waitingForPicture && (lock == nil || lock == .open)
+    }
+
     public var canRequestDismissal: Bool {
         lock == .showing && !black
     }

@@ -42,7 +42,7 @@ PocketLink/
    npx wrangler deploy
    ```
 2. 从 GitHub Actions 的 `PocketLink-Android-APK` 下载 `PocketLink-Android-v1.3.2.apk`，按[安卓四步引导](docs/hyperos-setup.md)操作。先用安卓手机扫描 Worker 配置码或填写网址与口令，再从无线调试和 Shizuku 中任选一种激活方式。完成后台设置后打开设备配对码。
-3. 从 `PocketLink-iOS-Unsigned-IPA` 下载 `PocketLink-iOS-v1.3.3-unsigned.ipa`，按[签名说明](docs/lcsign-ios.md)签名安装到 iPhone。
+3. 从 `PocketLink-iOS-Unsigned-IPA` 下载 `PocketLink-iOS-v1.3.4-unsigned.ipa`，按[签名说明](docs/lcsign-ios.md)签名安装到 iPhone。
 4. 等安卓端信令在线，用 iPhone 扫安卓端显示的设备配对码。安卓端更改 Worker 网址或口令后，iPhone 需要重新扫码。
 
 **安卓升级** 从 v1.2.1 起，正式版和体验版各自支持固定签名更新。旧临时签名的安装包无法直接覆盖。请保留可用的旧版，先在另一个包名下完成新配置。后续更新时请选择同一版本类型。详见[安卓签名与升级](docs/android-signing.md)。
@@ -59,9 +59,9 @@ PocketLink/
 
 ## 远控与隐私
 
-iOS v1.3.3 搭配安卓 v1.3.2 即可使用。在 iPhone 的「设置 → 远控与隐私」选择面容 ID 或触控 ID 的验证时机。
+iOS v1.3.4 搭配安卓 v1.3.2 即可使用。在 iPhone 的「设置 → 远控与隐私」选择面容 ID 或触控 ID 的验证时机。
 
-- **仅安卓要求解锁时**。先连接手机，再根据安卓回报的锁屏状态决定是否验证。手机已解锁时直接显示实时画面。不能仅凭黑屏判断是否需要验证。取消后可在锁屏卡片重试。
+- **仅安卓要求解锁时**。先连接手机。安卓明确要求验证时，iPhone 自动调起系统面容或指纹验证。锁屏画面上不弹出文字卡片。已解锁时直接显示实时画面。单纯黑屏不会触发验证。取消后可轻点右上角的重试按钮，其他操作和详细状态在右上角菜单中。
 - **每次连接前**。保留旧版明确开启的远控前验证，切换到其他模式时须确认身份。可单独开启「验证后自动唤醒锁屏」。
 - **不自动验证**。仍可点设备卡片的「… → 锁屏时验证并唤醒」仅使用一次。
 

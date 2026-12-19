@@ -9,10 +9,18 @@ public struct RemoteLockApproval: Equatable, Sendable {
     public private(set) var id: UUID?
     public private(set) var phase = Phase.idle
     private var verifiedAt: TimeInterval?
+    private var waitingForSwipe = false
 
     public init() {}
 
     public mutating func observe(_ lock: RemoteScreenStatus.Lock?, enabled: Bool) {
+        // A biometric result may arrive just after Android reports that it only
+        // needs a swipe. Retain this attempt until it is consumed or invalidated.
+        if enabled, lock == .showing, phase == .verifying || phase == .verified {
+            waitingForSwipe = true
+            return
+        }
+        if waitingForSwipe { self = Self() }
         guard enabled, lock == .authenticationRequired else {
             self = Self()
             return
@@ -35,6 +43,14 @@ public struct RemoteLockApproval: Equatable, Sendable {
         phase = verified ? .verified : .cancelled
         verifiedAt = verified ? time : nil
         return verified
+    }
+
+    /// A fresh lock report must confirm that dismissal is still appropriate.
+    public mutating func consumeTrustedSwipe(to status: RemoteScreenStatus,
+                                            at time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard waitingForSwipe, coversTrustedTransition(to: status, at: time) else { return false }
+        self = Self()
+        return true
     }
 
     /// When Android completes local authentication it can still show a swipe screen.

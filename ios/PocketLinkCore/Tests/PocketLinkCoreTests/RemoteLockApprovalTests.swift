@@ -3,6 +3,66 @@ import PocketLinkCore
 import Testing
 
 struct RemoteLockApprovalTests {
+    @Test func lockAndVideoRefreshNeverShowTheProtectedAppPanel() {
+        var screen = RemoteScreenStatus()
+        screen.receivedKeyframe()
+        screen.setBlack(true)
+        #expect(screen.showsBlackScreenControls)
+        for state in ["auth_required", "showing", "unknown"] {
+            screen.updateLock(state)
+            #expect(!screen.showsBlackScreenControls)
+            #expect(!screen.acceptsInput)
+        }
+        screen.updateLock("open")
+        #expect(!screen.showsBlackScreenControls)
+        #expect(!screen.acceptsInput)
+        screen.receivedKeyframe()
+        #expect(screen.showsBlackScreenControls)
+        #expect(!screen.acceptsInput)
+        screen.setBlack(false)
+        #expect(screen.acceptsInput)
+    }
+
+    @Test func aBriefBlackTransitionKeepsOneFreshApproval() throws {
+        var screen = RemoteScreenStatus()
+        var gate = RemoteLockApproval()
+        screen.updateLock("auth_required")
+        gate.observe(screen.lock, enabled: true)
+        let id = try #require(gate.id)
+        _ = gate.begin(id: id, foreground: true, retry: false)
+        screen.setBlack(true)
+        screen.updateLock("showing")
+        gate.observe(screen.lock, enabled: true)
+        let accepted = gate.finish(id: id, verified: true, at: 20)
+        #expect(accepted)
+        let dark = gate.consumeTrustedSwipe(to: screen, at: 21)
+        #expect(!dark)
+        screen.setBlack(false)
+        let once = gate.consumeTrustedSwipe(to: screen, at: 22)
+        let duplicate = gate.consumeTrustedSwipe(to: screen, at: 23)
+        #expect(once)
+        #expect(!duplicate)
+        #expect(!screen.acceptsInput)
+    }
+
+    @Test func expiredOrInterruptedVerificationCannotDismissALaterLock() throws {
+        for state in ["unknown", "open", "auth_required", "showing"] {
+            var screen = RemoteScreenStatus()
+            var gate = RemoteLockApproval()
+            gate.observe(.authenticationRequired, enabled: true)
+            let id = try #require(gate.id)
+            _ = gate.begin(id: id, foreground: true, retry: false)
+            _ = gate.finish(id: id, verified: true, at: 10)
+            gate.observe(.showing, enabled: true)
+            screen.updateLock(state)
+            gate.observe(screen.lock, enabled: true)
+            screen.updateLock("showing")
+            gate.observe(screen.lock, enabled: true)
+            let reused = gate.consumeTrustedSwipe(to: screen, at: state == "showing" ? 25 : 12)
+            #expect(!reused)
+        }
+    }
+
     @Test func onlyAConfirmedAndroidChallengeArmsVerification() {
         var gate = RemoteLockApproval()
         for lock: RemoteScreenStatus.Lock? in [nil, .unknown, .open, .showing] {

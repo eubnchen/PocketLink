@@ -58,7 +58,7 @@ struct RemoteControlView: View {
                     } else {
                         liveControls(geo)
                     }
-                } else {
+                } else if attempted && accessTask == nil {
                     accessPrompt
                 }
                 if phase != .active {
@@ -202,15 +202,9 @@ struct RemoteControlView: View {
     private var accessPrompt: some View {
         VStack(spacing: 20) {
             Image(systemName: "lock.shield").font(.largeTitle)
-            Text("验证身份后连接 \(device.name)").font(.headline)
-            if accessTask != nil {
-                ProgressView("正在验证…")
-            } else {
-                Text("尚未连接。请检查 iPhone 的\(ControlAccess.name)设置后重试。")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                Button("使用\(ControlAccess.name)重试", action: beginAccess)
-                    .buttonStyle(.borderedProminent)
-            }
+            Text("验证未完成").font(.headline)
+            Button("使用\(ControlAccess.name)重试", action: beginAccess)
+                .buttonStyle(.borderedProminent)
             Button("返回", action: exitSession)
         }
         .multilineTextAlignment(.center)
