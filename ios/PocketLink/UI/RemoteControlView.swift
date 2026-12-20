@@ -471,8 +471,7 @@ struct RemoteControlView: View {
             }
             sheetTile("arrow.clockwise", "刷新画面") {
                 triggerHaptic()
-                controller.displayEngine.flushAndAwaitKeyframe()
-                controller.requestVideoReset()
+                controller.refreshVideo()
                 showFloatingMenu = false
             }
             sheetTile("gearshape", "App 设置") { dismissPanel(to: .settings) }
@@ -747,8 +746,7 @@ struct RemoteControlView: View {
                 hudButton("gearshape", "设置") { showSettings = true }
                 hudButton("arrow.clockwise", "刷新帧") {
                     triggerHaptic()
-                    controller.displayEngine.flushAndAwaitKeyframe()
-                    controller.requestVideoReset()
+                    controller.refreshVideo()
                 }
             }
             .padding(.horizontal, 12)

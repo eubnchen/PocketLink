@@ -1,6 +1,27 @@
 import Foundation
 
-/// State changes are based on decoded images only. Missing packets are not black frames.
+/// A few bright outliers in an otherwise black video frame must not restore control.
+/// Assumes the video-range Y plane (black = 16) and ignores narrow system edges.
+public enum FrameLuminance {
+    @inlinable
+    public static func isBlack(width: Int, height: Int, sample: (Int, Int) -> UInt8) -> Bool? {
+        guard (64...4096).contains(width), (64...4096).contains(height) else { return nil }
+        // This grid samples roughly 4,300 pixels. Stop early on ordinary content.
+        var outliers = 0
+        let rows = stride(from: height / 20, to: height - height / 20, by: max(1, height / 80))
+        let columns = stride(from: width / 30, to: width - width / 30, by: max(1, width / 64))
+        for row in rows {
+            for x in columns where sample(x, row) > 21 {
+                outliers += 1
+                if outliers > 4 { return false }
+            }
+        }
+        return true
+    }
+}
+
+/// Input safety uses every decoded frame. Keeping an optional reference image
+/// is independent and disabled by default.
 public struct ReferenceFrameWindow<Thumbnail> {
     public struct Sample {
         public let thumbnail: Thumbnail
@@ -10,50 +31,55 @@ public struct ReferenceFrameWindow<Thumbnail> {
 
     public enum Change {
         case black(Sample?)
+        case recovering
         case live
         case expired
+        case interrupted
     }
 
+    private let retainReference: Bool
     private var samples: [Sample] = []
-    private var candidateSince: TimeInterval?
     private var expiresAt: TimeInterval?
     private var needsFirstLive = true
-    public private(set) var black = false
+    public private(set) var recoveryStarted: TimeInterval?
+    public private(set) var black: Bool
 
-    public init() {}
+    public init(retainReference: Bool = false, initiallyBlack: Bool = false) {
+        self.retainReference = retainReference
+        self.black = initiallyBlack
+    }
 
-    /// Time is monotonic. Wall-clock dates only label the read-only reference.
+    /// A static protected window may send only one frame. Pause immediately.
+    /// Debounce recovery only, so a single bright flash cannot re-enable touches.
     public mutating func observe(black dark: Bool, time: TimeInterval, date: Date,
                                  makeThumbnail: () -> Thumbnail?) -> Change? {
         prune(at: time)
-        if dark == black {
-            candidateSince = nil
-            if black { return expire(at: time) }
-            remember(at: time, date: date, makeThumbnail: makeThumbnail)
-            guard needsFirstLive else { return nil }
-            needsFirstLive = false
-            return .live
-        }
-
-        // Do not treat a single flash, delayed callback or a decoder stall as a transition.
-        guard let onset = candidateSince, (0...0.85).contains(time - onset) else {
-            candidateSince = time
-            return expire(at: time)
-        }
-        guard time - onset >= 0.12 else { return expire(at: time) }
-        candidateSince = nil
-        black = dark
         if dark {
-            let target = onset - 1
+            recoveryStarted = nil
+            if black && !needsFirstLive { return expire(at: time) }
+            needsFirstLive = false
+            black = true
+            let target = time - 1
             let nearest = samples.min { abs($0.time - target) < abs($1.time - target) }
             samples.removeAll()
-            if nearest != nil { expiresAt = onset + 30 }
+            if nearest != nil { expiresAt = time + 30 }
             return .black(nearest)
         }
 
-        expiresAt = nil
+        if black {
+            guard let start = recoveryStarted, (0...1.5).contains(time - start) else {
+                recoveryStarted = time
+                return .recovering
+            }
+            guard time - start >= 0.12 else { return expire(at: time) }
+            recoveryStarted = nil
+            expiresAt = nil
+            black = false
+            needsFirstLive = true
+        }
+        if retainReference { remember(at: time, date: date, makeThumbnail: makeThumbnail) }
+        guard needsFirstLive else { return nil }
         needsFirstLive = false
-        remember(at: time, date: date, makeThumbnail: makeThumbnail)
         return .live
     }
 
@@ -64,12 +90,14 @@ public struct ReferenceFrameWindow<Thumbnail> {
         return .expired
     }
 
-    /// Discard old orientation/codec images without unlocking a still-black session.
+    /// Discard stale images and require a newly decoded picture before resuming.
     public mutating func formatChanged() -> Change? {
+        let report = !needsFirstLive || recoveryStarted != nil
         samples.removeAll()
-        candidateSince = nil
+        recoveryStarted = nil
         expiresAt = nil
-        return black ? .expired : nil
+        needsFirstLive = true
+        return report ? .interrupted : nil
     }
 
     private mutating func remember(at time: TimeInterval, date: Date, makeThumbnail: () -> Thumbnail?) {

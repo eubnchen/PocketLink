@@ -6,13 +6,16 @@ public struct RemoteScreenStatus: Equatable, Sendable {
     }
 
     public private(set) var lock: Lock? = nil
+    public private(set) var screenOn: Bool?
+    private var hasReportedPower = false
     public private(set) var waitingForPicture = true
     public private(set) var black = false
 
     public init() {}
 
     public var acceptsInput: Bool {
-        (lock == nil || lock == .open) && !waitingForPicture && !black
+        (lock == nil || lock == .open) && (!hasReportedPower || screenOn == true) &&
+            !waitingForPicture && !black
     }
 
     /// A locked or resynchronizing device should never get the protected-app dialog.
@@ -21,27 +24,38 @@ public struct RemoteScreenStatus: Equatable, Sendable {
     }
 
     public var canRequestDismissal: Bool {
-        lock == .showing && !black
+        lock == .showing && screenOn == true && !waitingForPicture && !black
     }
 
     /// A heartbeat may precede the first fresh frame of the unlocked screen.
     @discardableResult
-    public mutating func updateLock(_ value: String?) -> Bool {
-        guard let value else { return false }
+    public mutating func updateLock(_ value: String?, screenOn: Bool? = nil) -> Bool {
+        let previousOn = self.screenOn
         let previous = lock
-        lock = Lock(rawValue: value) ?? .unknown
-        if let previous, previous != .open, lock == .open {
+        let wasLocked = previous != nil && previous != .open
+        // Android can sleep before its keyguard appears. Never re-use the
+        // last visible frame on wake, even if both lock reports say "open".
+        let resumed = (hasReportedPower || wasLocked) && previousOn != true && screenOn == true
+        self.screenOn = screenOn
+        if screenOn != nil { hasReportedPower = true }
+        // Preserve legacy behavior only for fields this host has never sent.
+        if value != nil || previous != nil {
+            lock = value.flatMap(Lock.init(rawValue:)) ?? .unknown
+        }
+        if resumed || (wasLocked && lock == .open) {
             waitingForPicture = true
             return true
         }
         return false
     }
 
-    public mutating func receivedKeyframe() {
-        waitingForPicture = false
+    public mutating func awaitPicture() {
+        waitingForPicture = true
     }
 
-    public mutating func setBlack(_ value: Bool) {
-        black = value
+    /// Update both flags together so a black keyframe never briefly allows input.
+    public mutating func decodedPicture(black: Bool) {
+        self.black = black
+        waitingForPicture = false
     }
 }

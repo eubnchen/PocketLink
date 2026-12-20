@@ -126,7 +126,7 @@ struct AppSettingsView: View {
             hint("面容或指纹验证只授权本次远控唤醒，不会代填安卓 PIN。若安卓仍要求验证，请在手机上完成。")
             Divider().overlay(Color.black.opacity(0.11))
             Toggle("黑屏前画面参考", isOn: $settings.enableFrameReference)
-            hint("连接期间仅在内存中暂留约一秒前的可见画面缩略图。黑屏时可查看，30 秒后自动清除。旧画面无法点击，请勿据此输入密码或付款。")
+            hint("检测到黑屏就会暂停远程输入。开启此选项后，才会在内存中暂留黑屏前的只读缩略图，最多保留 30 秒。")
         }
     }
 

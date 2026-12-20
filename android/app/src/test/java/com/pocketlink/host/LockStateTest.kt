@@ -5,9 +5,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LockStateTest {
-    @Test fun authenticationAlwaysTakesPrecedenceOverVisibility() {
+    @Test fun authenticationRequiresAConsistentLockReport() {
         assertEquals(LockState.AUTH_REQUIRED, LockState.read(true, true))
-        assertEquals(LockState.AUTH_REQUIRED, LockState.read(true, false))
+        assertEquals(LockState.UNKNOWN, LockState.read(true, false))
+    }
+
+    @Test fun ordinaryInputRequiresAnInteractiveOpenDevice() {
+        for (state in LockState.values()) {
+            assertEquals(false, state.allowsInput(false))
+            assertEquals(state == LockState.OPEN, state.allowsInput(true))
+        }
     }
 
     @Test fun trustedLockScreenIsNotTheSameAsOpen() {

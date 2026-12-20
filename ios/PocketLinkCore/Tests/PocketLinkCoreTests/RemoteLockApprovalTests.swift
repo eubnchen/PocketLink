@@ -5,8 +5,8 @@ import Testing
 struct RemoteLockApprovalTests {
     @Test func lockAndVideoRefreshNeverShowTheProtectedAppPanel() {
         var screen = RemoteScreenStatus()
-        screen.receivedKeyframe()
-        screen.setBlack(true)
+        screen.decodedPicture(black: screen.black)
+        screen.decodedPicture(black: true)
         #expect(screen.showsBlackScreenControls)
         for state in ["auth_required", "showing", "unknown"] {
             screen.updateLock(state)
@@ -16,10 +16,10 @@ struct RemoteLockApprovalTests {
         screen.updateLock("open")
         #expect(!screen.showsBlackScreenControls)
         #expect(!screen.acceptsInput)
-        screen.receivedKeyframe()
+        screen.decodedPicture(black: screen.black)
         #expect(screen.showsBlackScreenControls)
         #expect(!screen.acceptsInput)
-        screen.setBlack(false)
+        screen.decodedPicture(black: false)
         #expect(screen.acceptsInput)
     }
 
@@ -30,14 +30,14 @@ struct RemoteLockApprovalTests {
         gate.observe(screen.lock, enabled: true)
         let id = try #require(gate.id)
         _ = gate.begin(id: id, foreground: true, retry: false)
-        screen.setBlack(true)
-        screen.updateLock("showing")
+        screen.decodedPicture(black: true)
+        screen.updateLock("showing", screenOn: true)
         gate.observe(screen.lock, enabled: true)
         let accepted = gate.finish(id: id, verified: true, at: 20)
         #expect(accepted)
         let dark = gate.consumeTrustedSwipe(to: screen, at: 21)
         #expect(!dark)
-        screen.setBlack(false)
+        screen.decodedPicture(black: false)
         let once = gate.consumeTrustedSwipe(to: screen, at: 22)
         let duplicate = gate.consumeTrustedSwipe(to: screen, at: 23)
         #expect(once)
@@ -56,7 +56,7 @@ struct RemoteLockApprovalTests {
             gate.observe(.showing, enabled: true)
             screen.updateLock(state)
             gate.observe(screen.lock, enabled: true)
-            screen.updateLock("showing")
+            screen.updateLock("showing", screenOn: true)
             gate.observe(screen.lock, enabled: true)
             let reused = gate.consumeTrustedSwipe(to: screen, at: state == "showing" ? 25 : 12)
             #expect(!reused)
@@ -109,6 +109,9 @@ struct RemoteLockApprovalTests {
         #expect(gate.id != id)
         let stale = gate.finish(id: id, verified: true)
         #expect(!stale)
+        #expect(gate.phase == .idle && gate.id == nil)
+        gate = RemoteLockApproval()
+        gate.observe(.authenticationRequired, enabled: true)
         #expect(gate.phase == .ready)
         let next = try #require(gate.id)
         _ = gate.begin(id: next, foreground: true, retry: false)
@@ -126,21 +129,89 @@ struct RemoteLockApprovalTests {
         _ = gate.begin(id: id, foreground: true, retry: false)
         _ = gate.finish(id: id, verified: true, at: 10)
         #expect(!gate.coversTrustedTransition(to: screen, at: 11))
-        screen.updateLock("showing")
+        screen.updateLock("showing", screenOn: true)
+        screen.decodedPicture(black: false)
         #expect(gate.coversTrustedTransition(to: screen, at: 11))
         #expect(!gate.coversTrustedTransition(to: screen, at: 25))
-        screen.setBlack(true)
+        screen.decodedPicture(black: true)
         #expect(!gate.coversTrustedTransition(to: screen, at: 11))
         gate.observe(.open, enabled: true)
-        screen.setBlack(false)
+        screen.decodedPicture(black: false)
         #expect(!gate.coversTrustedTransition(to: screen, at: 12))
+    }
+
+    @Test func poweredOnRelockDoesNotRepeatAnAutomaticPrompt() throws {
+        for outcome in ["verified", "cancelled", "interrupted", "trusted"] {
+            var gate = RemoteLockApproval()
+            gate.observe(.authenticationRequired, enabled: true)
+            let first = try #require(gate.id)
+            let started = gate.begin(id: first, foreground: true, retry: false)
+            #expect(started)
+            if outcome != "interrupted" {
+                _ = gate.finish(id: first, verified: outcome != "cancelled", at: 10)
+            }
+            if outcome == "trusted" {
+                var status = RemoteScreenStatus()
+                status.updateLock("showing", screenOn: true)
+                status.decodedPicture(black: false)
+                gate.observe(.showing, enabled: true)
+                let once = gate.consumeTrustedSwipe(to: status, at: 11)
+                #expect(once)
+            }
+            gate.invalidate()
+            for lock: RemoteScreenStatus.Lock in [.open, .authenticationRequired, .unknown, .authenticationRequired] {
+                gate.observe(lock, enabled: true)
+                #expect(gate.phase == .idle && gate.id == nil)
+            }
+            let reused = gate.begin(id: first, foreground: true, retry: true)
+            #expect(!reused)
+        }
+    }
+
+    @Test func unstartedChallengeCanBeReplacedWithoutReusingItsIdentity() throws {
+        var gate = RemoteLockApproval()
+        gate.observe(.authenticationRequired, enabled: true)
+        let old = try #require(gate.id)
+        gate.invalidate()
+        gate.observe(.authenticationRequired, enabled: true)
+        let next = try #require(gate.id)
+        #expect(old != next)
+        let late = gate.begin(id: old, foreground: true, retry: false)
+        #expect(!late)
+        let fresh = gate.begin(id: next, foreground: true, retry: false)
+        #expect(fresh)
+    }
+
+    @Test func onlyOneTrustedDismissalDespiteDroppedReplyOrStatusChanges() {
+        var gate = RemoteLockApproval()
+        var screen = RemoteScreenStatus()
+        for state in ["open", "unknown", "auth_required", "showing"] {
+            screen.updateLock(state, screenOn: true)
+            screen.decodedPicture(black: state == "showing")
+            let bad = gate.claimDismissal(to: screen)
+            #expect(!bad && !gate.dismissalSent)
+        }
+        screen.decodedPicture(black: false)
+        let first = gate.claimDismissal(to: screen)
+        #expect(first && gate.dismissalSent)
+        for _ in 0..<3 {
+            gate.invalidate()
+            gate.observe(.authenticationRequired, enabled: true)
+            #expect(gate.id == nil)
+            gate.observe(.showing, enabled: true)
+            let duplicate = gate.claimDismissal(to: screen)
+            #expect(!duplicate && gate.dismissalSent)
+        }
+        var reconnected = RemoteLockApproval()
+        let allowed = reconnected.claimDismissal(to: screen)
+        #expect(allowed)
     }
 
     @Test func iphoneIdentityCannotGrantAndroidInput() throws {
         var gate = RemoteLockApproval()
         var screen = RemoteScreenStatus()
         screen.updateLock("auth_required")
-        screen.receivedKeyframe()
+        screen.decodedPicture(black: screen.black)
         gate.observe(screen.lock, enabled: true)
         let id = try #require(gate.id)
         _ = gate.begin(id: id, foreground: true, retry: false)
@@ -148,7 +219,7 @@ struct RemoteLockApprovalTests {
         #expect(!screen.acceptsInput)
         screen.updateLock("open")
         #expect(!screen.acceptsInput)
-        screen.receivedKeyframe()
+        screen.decodedPicture(black: screen.black)
         #expect(screen.acceptsInput)
     }
 }

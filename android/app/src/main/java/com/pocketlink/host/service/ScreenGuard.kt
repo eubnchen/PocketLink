@@ -26,7 +26,7 @@ internal object ScreenGuard {
         LockState.read(gate.isDeviceLocked, gate.isKeyguardLocked)
     }.getOrDefault(LockState.UNKNOWN)
 
-    fun request(context: Context, active: () -> Boolean, reply: (String) -> Unit) {
+    fun request(context: Context, active: () -> Boolean, eligible: () -> Boolean, reply: (String) -> Unit) {
         main.post {
             if (!active()) return@post
             when (state(context)) {
@@ -46,6 +46,7 @@ internal object ScreenGuard {
                 override fun onDismissCancelled() { if (active()) reply("cancelled") }
                 override fun onDismissError() { if (active()) reply("not_visible") }
             }
+            if (!eligible()) return@post reply("check")
             runCatching { manager(host).requestDismissKeyguard(host, callback) }
                 .onFailure { if (active()) reply("not_visible") }
         }

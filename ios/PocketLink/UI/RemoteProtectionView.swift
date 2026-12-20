@@ -66,7 +66,9 @@ struct RemoteProtectionView: View {
                     } else if controller.screen.lock == .unknown {
                         Text("尚未确认锁屏状态，已暂停输入。")
                     }
-                    if controller.screen.canRequestDismissal && !controller.waking && controller.dismissRequest == nil {
+                    if controller.lockApproval.dismissalSent && controller.dismissRequest == nil && controller.screen.lock == .showing {
+                        Text("本次连接已申请过收起锁屏，不会重复申请。")
+                    } else if controller.screen.canRequestDismissal && !controller.waking && controller.dismissRequest == nil {
                         Button {
                             requesting = Task { await controller.requestDismissal() }
                         } label: { Label("验证并收起锁屏", systemImage: "lock.open") }
@@ -107,8 +109,7 @@ struct RemoteProtectionView: View {
     }
 
     private func refresh() {
-        controller.displayEngine.flushAndAwaitKeyframe()
-        controller.requestVideoReset()
+        controller.refreshVideo()
     }
 
     private var blackScreen: some View {
