@@ -12,7 +12,8 @@ struct RemoteProtectionView: View {
 
     private var visibleChallenge: UUID? {
         // Face ID itself can make the scene inactive. Keep its task alive.
-        if controller.lockApproval.phase == .ready && scenePhase != .active { return nil }
+        if controller.lockApproval.phase == .ready &&
+            (scenePhase != .active || !controller.screen.canCheckLock) { return nil }
         return controller.lockApproval.id
     }
 
@@ -33,13 +34,6 @@ struct RemoteProtectionView: View {
         .onChange(of: controller.screen.lock) { _, _ in showPicture = false }
         .task(id: visibleChallenge) {
             guard let id = visibleChallenge, controller.lockApproval.phase == .ready else { return }
-            // Start as soon as the lock appears. A protected screen may never
-            // supply a visible keyframe, so a missing frame cannot stall Face ID.
-            for _ in 0..<10 {
-                if !controller.telemetry.screenOn || !controller.screen.waitingForPicture { break }
-                do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-            }
-            guard !Task.isCancelled, controller.lockApproval.id == id else { return }
             await controller.verifyLock(id, retry: false)
         }
         .onDisappear { requesting?.cancel() }
@@ -51,7 +45,14 @@ struct RemoteProtectionView: View {
                 Button(action: end) { icon("chevron.left") }
                     .accessibilityLabel("结束远控并返回")
                 Spacer()
-                if controller.screen.lock == .authenticationRequired,
+                if controller.screen.waitingForPicture && !controller.screen.black &&
+                   controller.screen.screenOn == true && controller.lockApproval.phase != .verifying {
+                    ProgressView().tint(.white).controlSize(.small)
+                        .accessibilityLabel("等待实时画面")
+                        .padding(8)
+                        .background(.black.opacity(0.52), in: Circle())
+                }
+                if controller.screen.canCheckLock,
                    let id = controller.lockApproval.id, controller.lockApproval.phase == .cancelled {
                     Button {
                         requesting = Task { await controller.verifyLock(id, retry: true) }
@@ -61,6 +62,10 @@ struct RemoteProtectionView: View {
                 Menu {
                     if let notice = controller.lockNotice {
                         Text(notice)
+                    } else if controller.lockApproval.phase == .ready && !controller.screen.canCheckLock {
+                        Text("尚未收到可见的锁屏画面，暂不验证。可尝试刷新画面。")
+                    } else if controller.screen.waitingForPicture && controller.screen.screenOn == true {
+                        Text("正在等待新的实时画面，已暂停输入。")
                     } else if controller.screen.lock == .authenticationRequired {
                         Text("安卓仍要求本机验证，解锁后会自动恢复远控。")
                     } else if controller.screen.lock == .unknown {
@@ -68,12 +73,14 @@ struct RemoteProtectionView: View {
                     }
                     if controller.lockApproval.dismissalSent && controller.dismissRequest == nil && controller.screen.lock == .showing {
                         Text("本次连接已申请过收起锁屏，不会重复申请。")
-                    } else if controller.screen.canRequestDismissal && !controller.waking && controller.dismissRequest == nil {
+                    } else if controller.screen.canRequestDismissal && controller.lockApproval.phase == .idle &&
+                                !controller.waking && controller.dismissRequest == nil {
                         Button {
                             requesting = Task { await controller.requestDismissal() }
                         } label: { Label("验证并收起锁屏", systemImage: "lock.open") }
                     }
-                    if controller.lockApproval.phase == .idle || controller.lockApproval.phase == .verified {
+                    if controller.lockApproval.phase == .idle || controller.lockApproval.phase == .verified ||
+                        (controller.lockApproval.phase == .ready && !controller.screen.canCheckLock) {
                         Button { controller.wakeDevice() } label: {
                             Label("亮屏唤醒", systemImage: "sun.max")
                         }
@@ -87,7 +94,8 @@ struct RemoteProtectionView: View {
                     }
                     Button(role: .destructive, action: end) { Label("结束远控", systemImage: "power") }
                 } label: {
-                    icon(controller.screen.lock == .authenticationRequired ? "lock.fill" : "ellipsis")
+                    icon(controller.screen.lock == .authenticationRequired || controller.screen.lock == .showing
+                         ? "lock.fill" : "ellipsis")
                 }
                 .accessibilityLabel("锁屏状态与更多操作")
             }

@@ -13,7 +13,7 @@ struct DeviceListView: View {
     @State private var selectedID: String?
     private struct Launch: Identifiable {
         let device: PairedDevice
-        let wake: Bool
+        let checkLock: Bool
         var id: String { device.id }
     }
 
@@ -88,7 +88,7 @@ struct DeviceListView: View {
                 Text("删除「\(device.name)」后，需要重新扫码才能连接。")
             }
             .fullScreenCover(item: $launch) { request in
-                RemoteControlView(device: request.device, settings: settings, wakeOnEntry: request.wake) {
+                RemoteControlView(device: request.device, settings: settings, checkLock: request.checkLock) {
                     launch = nil
                 }
             }
@@ -151,24 +151,32 @@ struct DeviceListView: View {
         .padding(.bottom, -12)
     }
 
+    private func start(_ device: PairedDevice, checkLock: Bool) {
+        // All entry points, including "only connect", respect the old owner opt-in.
+        guard !settings.needsProtectionReview else {
+            showSettings = true
+            return
+        }
+        launch = Launch(device: device, checkLock: checkLock)
+    }
+
     private func connectRow(_ device: PairedDevice) -> some View {
-        let conditional = settings.biometricMode == .whenLocked
-        let wake = conditional || (settings.requireBiometrics && settings.wakeAfterBiometrics)
+        let review = settings.needsProtectionReview
         return HStack(spacing: 7) {
-            Button { launch = Launch(device: device, wake: wake) } label: {
+            Button { start(device, checkLock: settings.checkAndroidLock) } label: {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(device.name)
                             .font(.headline.weight(.bold))
                             .lineLimit(2)
-                        Text((conditional ? "锁屏时验证" : (wake ? "验证并唤醒" : "点击立即连接")) + " · " + settings.defaultQuality.label)
+                        Text(review ? "点此调整旧版连接保护" : "直接连接 · " + settings.defaultQuality.label)
                             .font(.caption2)
                             .foregroundStyle(DashboardInk.graphite)
                             .lineLimit(2)
                             .minimumScaleFactor(0.79)
                     }
                     Spacer(minLength: 0)
-                    Image(systemName: wake ? (ControlAccess.name == "面容 ID" ? "faceid" : "lock.open") : "arrow.up.right")
+                    Image(systemName: review ? "gearshape" : "arrow.up.right")
                         .font(.system(size: 17, weight: .bold))
                         .frame(width: 61, height: 37)
                         .background(LinearGradient(
@@ -182,17 +190,19 @@ struct DeviceListView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(conditional ? "连接后按安卓锁屏状态验证" : "立即连接")
+            .accessibilityHint(review ? "打开设置，确认更改旧版保护" : "连接已配对的安卓手机")
             Menu {
-                Button {
-                    launch = Launch(device: device, wake: true)
-                } label: {
-                    Label(settings.requireBiometrics ? "验证后连接并唤醒" : "锁屏时验证并唤醒", systemImage: ControlAccess.name == "面容 ID" ? "faceid" : "lock.open")
-                }
-                Button {
-                    launch = Launch(device: device, wake: false)
-                } label: {
-                    Label("仅连接，不自动唤醒", systemImage: "play.fill")
+                if review {
+                    Button { showSettings = true } label: {
+                        Label("调整旧版连接保护", systemImage: "gearshape")
+                    }
+                } else {
+                    Button { start(device, checkLock: true) } label: {
+                        Label("锁屏时验证并唤醒", systemImage: "lock")
+                    }
+                    Button { start(device, checkLock: false) } label: {
+                        Label("仅连接，不自动唤醒", systemImage: "play.fill")
+                    }
                 }
                 Button {
                     renameDraft = device.name

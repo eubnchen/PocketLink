@@ -1,7 +1,8 @@
 import Foundation
 
 /// One automatic prompt and at most one OS dismissal request per connection.
-/// A dark frame, an ordinary swipe screen, and a network handshake never start it.
+/// Only an explicit keyguard report may arm a check. The controller still needs
+/// a second matching sample before it is allowed to present local biometrics.
 public struct RemoteLockApproval: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         case idle, ready, verifying, cancelled, verified
@@ -17,7 +18,7 @@ public struct RemoteLockApproval: Equatable, Sendable {
     public init() {}
 
     /// Invalidating the current challenge never replenishes the session limits.
-    /// Only a new authenticated connection gets a fresh instance.
+    /// Only a new user-initiated session gets a fresh instance, never an automatic retry.
     public mutating func invalidate() {
         id = nil
         phase = .idle
@@ -41,13 +42,19 @@ public struct RemoteLockApproval: Equatable, Sendable {
             return
         }
         if waitingForSwipe { invalidate() }
-        guard enabled, lock == .authenticationRequired else {
+        guard enabled, lock == .authenticationRequired || lock == .showing else {
             invalidate()
             return
         }
         guard id == nil, !promptStarted, !dismissalSent else { return }
         id = UUID()
         phase = .ready
+    }
+
+    /// A missing confirmation may be retried explicitly. Heartbeats must not retry it.
+    public mutating func confirmationTimedOut(id challenge: UUID) {
+        guard id == challenge, phase == .ready else { return }
+        phase = .cancelled
     }
 
     public mutating func begin(id challenge: UUID, foreground: Bool, retry: Bool) -> Bool {

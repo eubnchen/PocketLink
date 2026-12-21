@@ -11,6 +11,11 @@ internal class KeyguardSession {
 
     @Synchronized fun cancel() { stage = Stage.CANCELLED }
 
+    // A brief network gap must revoke in-flight actions without spending an unused attempt.
+    @Synchronized fun cancelIfPending() {
+        if (stage != Stage.FRESH) stage = Stage.CANCELLED
+    }
+
     @Synchronized fun claimWake(request: String): Boolean {
         if (stage != Stage.FRESH || !valid(request)) return false
         stage = Stage.WAKE

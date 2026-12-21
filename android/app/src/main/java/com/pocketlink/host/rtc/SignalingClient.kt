@@ -51,7 +51,7 @@ class SignalingClient(
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false)
         .build()
@@ -62,7 +62,9 @@ class SignalingClient(
     private var webSocket: WebSocket? = null
     private var heartbeatJob: Job? = null
     private var reconnectJob: Job? = null
-    private var retryAttempt = 0
+    private val retry = StandbyRetry()
+    private var waitingForPong = false
+    private val iceClient = httpClient.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
 
     private fun baseHttpUrl(): String = identity.signalingUrl.trim().trimEnd('/')
 
@@ -84,84 +86,117 @@ class SignalingClient(
         stopped.set(true)
         reconnectJob?.cancel()
         heartbeatJob?.cancel()
-        webSocket?.close(1000, "host_stopped")
+        val previous = webSocket
         webSocket = null
-        callbacks.onConnectionStateChanged(false, "已停止")
+        previous?.close(1000, "host_stopped")
+    }
+
+    // The default route changed. Never wait for TCP to time out on the old network.
+    fun networkChanged() {
+        if (stopped.get() || retry.blocked) return
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch(Dispatchers.Main) {
+            delay(450)
+            if (stopped.get() || retry.blocked) return@launch
+            val previous = webSocket
+            webSocket = null
+            heartbeatJob?.cancel()
+            previous?.cancel()
+            connectNow()
+        }
+    }
+
+    // Queue every socket callback on the same dispatcher as start, stop and networkChanged.
+    // WebSocket identity also rejects a delayed close from a replaced connection.
+    private fun current(ws: WebSocket, block: () -> Unit) {
+        scope.launch(Dispatchers.Main) {
+            if (!stopped.get() && webSocket === ws) block()
+        }
     }
 
     private fun connectNow() {
-        if (stopped.get()) return
-        val base = baseHttpUrl()
-        if (base.isBlank()) {
+        if (stopped.get() || retry.blocked || webSocket != null) return
+        if (baseHttpUrl().isBlank()) {
             callbacks.onConnectionStateChanged(false, "未配置信令地址")
             return
         }
-
-        val url = "${baseWsUrl()}/ws/${keys.roomId}"
-        val reqBuilder = Request.Builder().url(url)
-        reqBuilder.authenticateHost(keys, "ws", identity.accessPasscode)
-
+        val request = runCatching {
+            Request.Builder().url("${baseWsUrl()}/ws/${keys.roomId}").apply {
+                authenticateHost(keys, "ws", identity.accessPasscode)
+            }.build()
+        }.getOrElse {
+            callbacks.onConnectionStateChanged(false, "请检查 Worker 网址")
+            return
+        }
         callbacks.onConnectionStateChanged(false, "正在连接信令服务…")
-        webSocket = httpClient.newWebSocket(reqBuilder.build(), object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
-                if (stopped.get()) {
-                    ws.close(1000, "host_stopped")
-                    return
-                }
-                retryAttempt = 0
+        webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) = current(ws) {
                 callbacks.onConnectionStateChanged(true, "信令已在线（待机低功耗）")
                 startHeartbeat(ws)
             }
 
-            override fun onMessage(ws: WebSocket, text: String) {
-                if (stopped.get() || text == "pong" || text == "ping") return
-                handleIncomingJson(text)
+            override fun onMessage(ws: WebSocket, text: String) = current(ws) {
+                when (text) {
+                    "pong" -> {
+                        waitingForPong = false
+                        retry.confirmed()
+                    }
+                    "ping" -> ws.send("pong")
+                    else -> handleIncomingJson(text)
+                }
             }
 
             override fun onClosing(ws: WebSocket, code: Int, reason: String) {
-                ws.close(code, reason)
+                ws.close(1000, null)
+                current(ws) { lost(ws, close = code) }
             }
 
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                heartbeatJob?.cancel()
-                if (webSocket === ws) webSocket = null
-                if (!stopped.get()) {
-                    callbacks.onConnectionStateChanged(false, "信令断开($code)，准备重连…")
-                    scheduleReconnect()
-                }
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) = current(ws) {
+                lost(ws, close = code)
             }
 
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                heartbeatJob?.cancel()
-                if (webSocket === ws) webSocket = null
-                val httpCode = response?.code
-                Log.w(TAG, "WS failure http=$httpCode err=${t.message}")
-                if (!stopped.get()) {
-                    val hint = httpCode?.let(::signalingError) ?: "请检查网络和 Worker 网址"
-                    callbacks.onConnectionStateChanged(false, "信令连接失败($hint)，稍后重连…")
-                    scheduleReconnect()
-                }
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) = current(ws) {
+                lost(ws, http = response?.code)
             }
         })
     }
 
     private fun startHeartbeat(ws: WebSocket) {
         heartbeatJob?.cancel()
-        heartbeatJob = scope.launch(Dispatchers.IO) {
+        heartbeatJob = scope.launch(Dispatchers.Main) {
             while (isActive && !stopped.get() && webSocket === ws) {
-                delay(HEARTBEAT_MS)
-                runCatching { ws.send("ping") }
+                waitingForPong = true
+                if (!ws.send("ping")) {
+                    lost(ws)
+                    return@launch
+                }
+                delay(15_000L)
+                if (waitingForPong) {
+                    lost(ws)
+                    return@launch
+                }
+                delay(HEARTBEAT_MS - 15_000L)
             }
         }
     }
 
-    private fun scheduleReconnect() {
-        if (stopped.get()) return
-        reconnectJob?.cancel()
-        val backoffMs = minOf(30_000L, 2_000L shl minOf(retryAttempt, 4))
-        retryAttempt++
-        reconnectJob = scope.launch(Dispatchers.IO) {
-            delay(backoffMs)
+    private fun lost(ws: WebSocket, http: Int? = null, close: Int? = null) {
+        if (stopped.get() || webSocket !== ws) return
+        webSocket = null
+        heartbeatJob?.cancel()
+        ws.cancel()
+        val backoff = retry.failure(http, close)
+        val hint = if (close == 4001) "此待机连接已被替换，请检查配对" else
+            http?.let(::signalingError) ?: "信令暂时断开"
+        if (backoff == null) {
+            reconnectJob?.cancel()
+            callbacks.onConnectionStateChanged(false, "$hint，请检查后重新启动待机")
+            return
+        }
+        callbacks.onConnectionStateChanged(false, "$hint，正在重连…")
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch(Dispatchers.Main) {
+            delay(backoff)
             connectNow()
         }
     }
@@ -257,7 +292,7 @@ class SignalingClient(
         reqBuilder.authenticateHost(keys, "ice", identity.accessPasscode)
 
         try {
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            iceClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     throw IOException("ICE HTTP ${resp.code}")
                 }

@@ -18,7 +18,7 @@ struct RemoteTelemetry {
     var battery: Int = -1
     var charging: Bool = false
     var screenOn: Bool = true
-    var turnEnabled: Bool = false
+    var route = ConnectionPath.unknown
 }
 
 private final class AuthenticatedVideoFeed: @unchecked Sendable {
@@ -57,6 +57,21 @@ final class WebRtcController: NSObject, ObservableObject {
     private var signaling: SignalingClient?
     private var sessionId: String = ""
     private var sessionRequested = false
+    private var negotiating = false
+    private var running = false
+    private var signalOnline = false
+    private var health = SessionHealth()
+    private var retries = RetryBudget()
+    private var signalRetries = RetryBudget()
+    private var retryTask: Task<Void, Never>?
+    private var repairTask: Task<Void, Never>?
+    private var watchdog: Task<Void, Never>?
+    private var recoveryProbe: Int64?
+    private var heartbeats: [Int64: TimeInterval] = [:]
+    private var candidates = EarlyCandidates<RTCIceCandidate>()
+    private var quality = AdaptiveQuality(ceiling: 1)
+    private(set) var adaptive = true
+    private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private let factory: RTCPeerConnectionFactory
     private var peerConnection: RTCPeerConnection?
@@ -70,12 +85,15 @@ final class WebRtcController: NSObject, ObservableObject {
     @Published private(set) var waking = false
     @Published private(set) var lockApproval = RemoteLockApproval()
     private var checkAndroidLock = false
+    private let beforePrompt = LockStatusCheck()
     private var lockProbe: Int64?
     private var lockRefresh: Task<Void, Never>?
     private var connectionWake = ConnectionWake()
     private let feed = AuthenticatedVideoFeed()
     private var monitorID = UUID()
     private var wantsReference = false
+    // Keep the two-frame recovery rule across automatic transport replacement.
+    private var lastPictureWasProtected = false
     private var foreground = false
     private var touches: [Int32: (Double, Double)] = [:]
     private let videoQueue = DispatchQueue(label: "com.pocketlink.ios.video.ingest", qos: .userInteractive)
@@ -88,13 +106,16 @@ final class WebRtcController: NSObject, ObservableObject {
     init(
         device: PairedDevice,
         initialQuality: VideoQualityPreset = .defaultPreset,
-        autoCopyClipboard: Bool = false
+        autoCopyClipboard: Bool = false,
+        adaptive: Bool = true
     ) {
         _ = Self.initSslOnce
         self.device = device
         self.factory = RTCPeerConnectionFactory()
         super.init()
         self.selectedQuality = initialQuality
+        self.adaptive = adaptive
+        self.quality = AdaptiveQuality(ceiling: VideoQualityPreset.presets.firstIndex(of: initialQuality) ?? 1)
         self.autoCopyRemoteClipboard = autoCopyClipboard
 
         displayEngine.onRequestVideoReset = { [weak self] in
@@ -116,32 +137,89 @@ final class WebRtcController: NSObject, ObservableObject {
     }
 
     deinit {
+        retryTask?.cancel()
+        repairTask?.cancel()
+        watchdog?.cancel()
+        telemetryTimer?.invalidate()
         if let obs = foregroundObserver {
             NotificationCenter.default.removeObserver(obs)
         }
     }
 
-    func connect(verifiedWake: Bool = false, checkLock: Bool = false) {
+    func connect(checkLock: Bool) {
         disconnect(sendBye: false)
+        running = true
         checkAndroidLock = checkLock
-        if verifiedWake { connectionWake.authorize(at: ProcessInfo.processInfo.systemUptime) }
+        retries = RetryBudget()
+        signalRetries = RetryBudget()
+        selectedQuality = VideoQualityPreset.presets[quality.ceiling]
+        quality = AdaptiveQuality(ceiling: quality.ceiling)
         do {
-            let derived = try device.deriveKeys()
-            self.keys = derived
-            self.sessionId = UUID().uuidString.lowercased()
-            self.sessionRequested = false
-            self.state = .connecting("正在连接 Cloudflare 信令服…")
-
-            let sig = SignalingClient(device: device, keys: derived)
-            sig.delegate = self
-            self.signaling = sig
-            sig.connect()
+            keys = try device.deriveKeys()
+            beginTransport()
         } catch {
-            self.state = .error("密钥解析失败：\(error.localizedDescription)")
+            stopWithError("无法读取配对密钥，请重新配对")
         }
     }
 
+    private func beginTransport() {
+        guard running else { return }
+        sessionId = UUID().uuidString.lowercased()
+        state = .connecting(retries.attempts == 0 ? "正在连接信令服务…" : "正在重新建立加密连接…")
+        health.negotiating(at: uptime)
+        openSignal()
+        guard running, !sessionId.isEmpty else { return }
+        let id = sessionId
+        watchdog = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, self.running, self.sessionId == id else { return }
+                self.checkHealth()
+            }
+        }
+    }
+
+    private func openSignal() {
+        guard running, let keys else { return }
+        signaling?.delegate = nil
+        signaling?.disconnect()
+        let sig = SignalingClient(device: device, keys: keys)
+        sig.delegate = self
+        signaling = sig
+        sig.connect()
+    }
+
     func disconnect(sendBye: Bool = true) {
+        running = false
+        lastPictureWasProtected = false
+        retryTask?.cancel()
+        retryTask = nil
+        closeTransport(sendBye: sendBye)
+        keys = nil
+        checkAndroidLock = false
+        lockApproval = RemoteLockApproval()
+        connectionWake = ConnectionWake()
+        state = .idle
+    }
+
+    private func stopWithError(_ message: String, notify: Bool = false) {
+        disconnect(sendBye: notify)
+        state = .error(message)
+    }
+
+    private func closeTransport(sendBye: Bool) {
+        repairTask?.cancel()
+        repairTask = nil
+        watchdog?.cancel()
+        watchdog = nil
+        signalOnline = false
+        negotiating = false
+        health = SessionHealth()
+        recoveryProbe = nil
+        heartbeats.removeAll()
+        candidates = EarlyCandidates()
+        quality.resetSamples()
+        telemetry = RemoteTelemetry()
         telemetryTimer?.invalidate()
         telemetryTimer = nil
         if dcAuthenticated { DashboardStore.shared.flush(device.id) }
@@ -165,10 +243,8 @@ final class WebRtcController: NSObject, ObservableObject {
         peerConnection?.close()
         peerConnection = nil
         screen = RemoteScreenStatus()
-        checkAndroidLock = false
-        lockApproval = RemoteLockApproval()
         cancelConnectionWake()
-        connectionWake = ConnectionWake()
+        lockApproval.invalidate()
         dismissRequest = nil
         lockNotice = nil
         toastBanner = nil
@@ -180,7 +256,84 @@ final class WebRtcController: NSObject, ObservableObject {
             feed.assembler = H264StreamReassembler()
             displayEngine.flushAndAwaitKeyframe()
         }
-        state = .idle
+    }
+
+    private func recover(_ message: String) {
+        guard running, retryTask == nil, !sessionId.isEmpty else { return }
+        guard let delay = retries.next() else {
+            stopWithError("\(message)。已停止自动重连，请检查两台手机的网络和安卓待机状态。", notify: true)
+            return
+        }
+        // Retire old channels before waiting. Never replay a gesture, biometric
+        // approval, clipboard or wake when the next connection authenticates.
+        closeTransport(sendBye: true)
+        state = .connecting("\(message)，\(delay) 秒后重连（\(retries.attempts)/5）")
+        retryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(delay))
+                while self?.foreground == false { try await Task.sleep(for: .milliseconds(200)) }
+            } catch { return }
+            guard let self, self.running, !Task.isCancelled else { return }
+            self.retryTask = nil
+            self.beginTransport()
+        }
+    }
+
+    private func checkHealth() {
+        guard foreground else { return }
+        let waiting = dcAuthenticated && screen.waitingForPicture && screen.screenOn == true &&
+            screen.lock != nil && screen.lock != .unknown && !screen.black && !lastPictureWasProtected &&
+            lockApproval.phase != .verifying
+        switch health.tick(at: uptime, awaitingVideo: waiting, mayReduce: adaptive && quality.level > 0) {
+        case .none: break
+        case .requestPicture: requestVideoReset()
+        case .reduceQuality: lowerForStartup()
+        case .retry: recover("连接响应超时")
+        }
+    }
+
+    private func interrupted() {
+        guard running else { return }
+        if health.interrupted {
+            // A second interruption invalidates the first resynchronization reply.
+            recoveryProbe = nil
+            return
+        }
+        health.interrupt(at: uptime)
+        retries.observe(healthy: false, at: uptime)
+        state = .connecting("网络切换中，正在恢复连接…")
+        cancelTouches()
+        cancelConnectionWake()
+        lockApproval.invalidate()
+        dismissRequest = nil
+        recoveryProbe = nil
+        heartbeats.removeAll()
+        quality.resetSamples()
+        configureMonitor()
+    }
+
+    private func checkRecoveredTransport() {
+        guard health.interrupted, dcAuthenticated, recoveryProbe == nil else { return }
+        let token = Int64.random(in: 100_000_000_000_000...999_999_999_999_999)
+        recoveryProbe = token
+        sendControlJson(["t": "ping", "ts": token])
+    }
+
+    private func finishRecovery(_ packet: [String: Any]) {
+        guard let token = recoveryProbe, packet["ts"] as? Int64 == token,
+              packet["t"] as? String == "pong", foreground else { return }
+        recoveryProbe = nil
+        health.authenticated(at: uptime)
+        let on = packet["screenOn"] as? Bool
+        if let on { telemetry.screenOn = on }
+        screen = RemoteScreenStatus()
+        let lock = on == nil ? "unknown" : packet["lockState"] as? String ?? "unknown"
+        updateLock(lock, screenOn: on)
+        configureMonitor()
+        displayEngine.flushAndAwaitKeyframe()
+        requestVideoReset()
+        state = .streaming
+        requestDashboard()
     }
 
     // MARK: - Android lock and local reference image
@@ -200,15 +353,21 @@ final class WebRtcController: NSObject, ObservableObject {
         guard changed else { return }
         configureMonitor()
         if foreground && dcAuthenticated {
+            if health.interrupted {
+                recoveryProbe = nil
+                checkRecoveredTransport()
+                return
+            }
             displayEngine.flushAndAwaitKeyframe()
             requestVideoReset()
         }
     }
 
     private func configureMonitor() {
-        let enabled = foreground && dcAuthenticated
+        if screen.screenOn != false { beforePrompt.cancel() }
+        let enabled = foreground && dcAuthenticated && !health.interrupted
         let retainReference = wantsReference
-        let initiallyBlack = screen.black
+        let initiallyBlack = screen.black || lastPictureWasProtected
         let id = UUID()
         monitorID = id
         reference = nil
@@ -239,14 +398,20 @@ final class WebRtcController: NSObject, ObservableObject {
     private func receivePicture(_ event: RemoteFrameMonitor.Window.Change) {
         switch event {
         case .black(let sample):
+            lastPictureWasProtected = true
+            health.resetPicture()
+            if screen.screenOn != false { beforePrompt.cancel() }
             cancelTouches()
             screen.decodedPicture(black: true)
             reference = wantsReference ? sample.map { ReadOnlyPicture(image: $0.thumbnail, date: $0.date) } : nil
         case .live:
+            lastPictureWasProtected = false
+            health.resetPicture()
             reference = nil
             screen.decodedPicture(black: false)
             finishTrustedSwipeIfReady()
         case .interrupted:
+            if screen.screenOn != false { beforePrompt.cancel() }
             cancelTouches()
             reference = nil
             screen.awaitPicture()
@@ -273,10 +438,15 @@ final class WebRtcController: NSObject, ObservableObject {
             displayEngine.flushAndAwaitKeyframe()
             requestVideoReset()
         }
-        // Older hosts may first include power state in a heartbeat. Do not
-        // start an on-demand prompt from an incomplete report.
-        let powerConfirmed = previousOn == nil && screenOn != nil
-        guard old != screen.lock || (powerConfirmed && screen.lock == .authenticationRequired) else {
+        // Never reuse an in-flight screen-off check after the display wakes up.
+        // A new ID makes SwiftUI restart even when video arrives in the same render pass.
+        let powerConfirmed = previousOn != screenOn && screenOn != nil
+        let locked = screen.lock == .authenticationRequired || screen.lock == .showing
+        if (powerConfirmed || old != screen.lock), locked, lockApproval.phase == .ready {
+            beforePrompt.cancel()
+            lockApproval.invalidate()
+        }
+        guard old != screen.lock || (powerConfirmed && locked) else {
             if allowedInput && !screen.acceptsInput { cancelTouches() }
             if value == "showing" { finishTrustedSwipeIfReady() }
             return
@@ -313,11 +483,36 @@ final class WebRtcController: NSObject, ObservableObject {
 
     /// Triggered by authenticated Android lock state, independently of any dialog.
     func verifyLock(_ challenge: UUID, retry: Bool) async {
-        guard state == .streaming, dcAuthenticated, screen.lock == .authenticationRequired,
-              !connectionWake.wakeSent, !connectionWake.pending,
-              !Task.isCancelled, lockApproval.begin(id: challenge, foreground: foreground, retry: retry)
+        guard checkAndroidLock, foreground, state == .streaming, dcAuthenticated,
+              screen.canCheckLock, lockApproval.id == challenge, !Task.isCancelled, !beforePrompt.isPending,
+              lockApproval.phase == .ready || (retry && lockApproval.phase == .cancelled),
+              !connectionWake.wakeSent, !connectionWake.pending else { return }
+        let initialPower = screen.screenOn
+        let initialLock = screen.lock
+        // Ignore the brief keyguard transition seen as a device finishes unlocking.
+        if !retry && initialPower == true {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+        }
+        guard foreground, dcAuthenticated, state == .streaming, screen.canCheckLock,
+              lockApproval.id == challenge, screen.lock == initialLock, screen.screenOn == initialPower,
+              !Task.isCancelled else { return }
+        let confirmed = await beforePrompt.confirm(screen) { [weak self] token in
+            self?.sendControlJson(["t": "ping", "ts": token])
+        }
+        guard !Task.isCancelled, foreground, state == .streaming, dcAuthenticated,
+              checkAndroidLock, lockApproval.id == challenge, screen.canCheckLock,
+              screen.screenOn == initialPower, screen.lock == initialLock,
+              !connectionWake.wakeSent, !connectionWake.pending
         else { return }
-        let accepted = await ControlAccess.verify(reason: "验证身份以唤醒 \(device.name)")
+        guard confirmed else {
+            lockApproval.confirmationTimedOut(id: challenge)
+            lockNotice = "未确认安卓锁屏状态。可轻点右上角重试。"
+            return
+        }
+        guard lockApproval.begin(id: challenge, foreground: foreground, retry: retry) else { return }
+        lockNotice = nil
+        let reason = screen.screenOn == false ? "验证身份以唤醒 \(device.name)" : "验证身份以请求收起 \(device.name) 的锁屏"
+        let accepted = await ControlAccess.verify(reason: reason)
         // The system sheet can return its result just before the scene becomes active.
         if accepted {
             for _ in 0..<20 where !foreground && !Task.isCancelled {
@@ -330,7 +525,9 @@ final class WebRtcController: NSObject, ObservableObject {
         // Re-read the actual lock state after the local prompt. No cached telemetry
         // can authorize waking an app that has since been unlocked.
         guard connectionWake.authorize(at: ProcessInfo.processInfo.systemUptime) else { return }
-        let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
+        // Use a separate token range. A telemetry packet from the same millisecond
+        // must not approve an action after the system prompt.
+        let timestamp = Int64.random(in: 10_000_000_000_000...99_999_999_999_999)
         lockProbe = timestamp
         lockNotice = "iPhone 已验证，正在确认安卓锁屏状态…"
         sendControlJson(["t": "ping", "ts": timestamp])
@@ -383,6 +580,7 @@ final class WebRtcController: NSObject, ObservableObject {
     }
 
     private func cancelConnectionWake() {
+        beforePrompt.cancel()
         lockRefresh?.cancel()
         lockRefresh = nil
         if lockApproval.phase == .verified { lockApproval.invalidate() }
@@ -394,7 +592,8 @@ final class WebRtcController: NSObject, ObservableObject {
 
     func requestDismissal() async {
         guard foreground, state == .streaming, dcAuthenticated, !waking, !lockApproval.dismissalSent,
-              screen.canRequestDismissal, dismissRequest == nil else { return }
+              screen.canRequestDismissal, dismissRequest == nil, lockApproval.phase == .idle,
+              !connectionWake.pending else { return }
         cancelConnectionWake()
         let id = UUID().uuidString.lowercased()
         dismissRequest = id
@@ -518,7 +717,31 @@ final class WebRtcController: NSObject, ObservableObject {
     }
 
     func applyQuality(_ preset: VideoQualityPreset) {
-        guard acceptsInput else { return }
+        guard acceptsInput, let index = VideoQualityPreset.presets.firstIndex(of: preset) else { return }
+        quality = AdaptiveQuality(ceiling: index)
+        health.resetPicture()
+        changeVideo(to: index, message: "已切换画质")
+    }
+
+    func setAdaptive(_ enabled: Bool) {
+        adaptive = enabled
+        quality.resetSamples()
+        if !enabled && quality.level != quality.ceiling && acceptsInput {
+            applyQuality(VideoQualityPreset.presets[quality.ceiling])
+        }
+    }
+
+    private func lowerForStartup() {
+        guard adaptive, screen.lock != nil, screen.lock != .unknown, !screen.black,
+              !lastPictureWasProtected, screen.screenOn == true,
+              let level = quality.lowerForStartup(at: uptime) else { return }
+        changeVideo(to: level, message: "画面启动较慢，先切换到")
+    }
+
+    private func changeVideo(to level: Int, message: String) {
+        guard state == .streaming, dcAuthenticated, foreground,
+              VideoQualityPreset.presets.indices.contains(level) else { return }
+        let preset = VideoQualityPreset.presets[level]
         configureMonitor()
         displayEngine.flushAndAwaitKeyframe()
         selectedQuality = preset
@@ -528,7 +751,50 @@ final class WebRtcController: NSObject, ObservableObject {
             "bitrate": preset.bitrate,
             "maxFps": preset.maxFps
         ])
-        showToast("已切换画质：\(preset.label)")
+        showToast("\(message) · \(preset.label)")
+    }
+
+    private func observeTelemetry(_ packet: [String: Any], token: Int64) {
+        guard let start = heartbeats.removeValue(forKey: token) else { return }
+        let now = uptime
+        let elapsed = now - start
+        guard (0..<12).contains(elapsed) else { return }
+        health.replied(at: now)
+        telemetry.rttMs = Int(elapsed * 1000)
+        let stable = !screen.waitingForPicture || screen.screenOn == false
+        retries.observe(healthy: stable, at: now)
+        signalRetries.observe(healthy: signalOnline, at: now)
+        measureRoute()
+        guard acceptsInput, adaptive, let dropped = packet["dropped"] as? Int else {
+            quality.resetSamples()
+            return
+        }
+        let previous = quality.level
+        if let level = quality.observe(rtt: telemetry.rttMs, dropped: dropped, at: now) {
+            changeVideo(to: level, message: level < previous ? "网络拥堵，已降低画质" : "网络恢复，已提升画质")
+        }
+    }
+
+    private func measureRoute() {
+        guard let pc = peerConnection else { return }
+        pc.statistics { [weak self, weak pc] report in
+            let entries = report.statistics
+            let pairID = entries.values.first(where: { $0.type == "transport" })?
+                .values["selectedCandidatePairId"] as? String
+            let pair = pairID.flatMap { entries[$0] } ?? entries.values.first(where: {
+                $0.type == "candidate-pair" && ($0.values["nominated"] as? NSNumber)?.boolValue == true &&
+                    $0.values["state"] as? String == "succeeded"
+            })
+            func kind(_ key: String) -> String? {
+                guard let id = pair?.values[key] as? String else { return nil }
+                return entries[id]?.values["candidateType"] as? String
+            }
+            let path = ConnectionPath(local: kind("localCandidateId"), remote: kind("remoteCandidateId"))
+            Task { @MainActor in
+                guard let self, let pc, self.peerConnection === pc else { return }
+                self.telemetry.route = path
+            }
+        }
     }
 
     private func sendControlJson(_ dict: [String: Any]) {
@@ -550,13 +816,14 @@ final class WebRtcController: NSObject, ObservableObject {
     // MARK: - WebRTC Offer Flow
 
     private func beginWebRtcNegotiation() {
-        guard let sig = signaling else { return }
-        state = .connecting("正在获取 ICE/TURN 并建立加密通道…")
+        guard let sig = signaling, !negotiating, sessionRequested else { return }
+        negotiating = true
+        health.negotiating(at: uptime)
+        state = .connecting("正在建立加密通道…")
 
         Task { @MainActor in
             let ice = await sig.fetchIceServers()
             guard self.signaling === sig else { return }
-            self.telemetry.turnEnabled = ice.turnEnabled
 
             let config = RTCConfiguration()
             config.iceServers = ice.servers
@@ -565,7 +832,7 @@ final class WebRtcController: NSObject, ObservableObject {
 
             let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
             guard let pc = self.factory.peerConnection(with: config, constraints: constraints, delegate: self) else {
-                self.state = .error("无法创建 RTCPeerConnection")
+                self.recover("无法建立视频连接")
                 return
             }
             self.peerConnection = pc
@@ -582,25 +849,29 @@ final class WebRtcController: NSObject, ObservableObject {
                 self.controlChannel = cdc
             }
 
-            pc.offer(for: constraints) { [weak self] sdp, error in
-                guard let self else { return }
-                if let error {
-                    Task { @MainActor in self.state = .error("Offer 生成失败：\(error.localizedDescription)") }
-                    return
-                }
-                guard let sdp else { return }
-                pc.setLocalDescription(sdp) { [weak self] setErr in
-                    guard let self else { return }
-                    if let setErr {
-                        Task { @MainActor in self.state = .error("Local SDP 失败：\(setErr.localizedDescription)") }
+            guard self.videoChannel != nil, self.controlChannel != nil else {
+                self.recover("通道创建失败")
+                return
+            }
+            pc.offer(for: constraints) { [weak self, weak pc] sdp, error in
+                Task { @MainActor in
+                    guard let self, let pc, self.peerConnection === pc else { return }
+                    guard error == nil, let sdp else {
+                        self.recover("连接协商失败")
                         return
                     }
-                    Task { @MainActor in
-                        guard self.peerConnection === pc else { return }
-                        self.signaling?.sendEncryptedSignal(
-                            sessionId: self.sessionId,
-                            payload: ["kind": "offer", "sdp": sdp.sdp]
-                        )
+                    pc.setLocalDescription(sdp) { [weak self, weak pc] error in
+                        Task { @MainActor in
+                            guard let self, let pc, self.peerConnection === pc else { return }
+                            guard error == nil else {
+                                self.recover("本机协商失败")
+                                return
+                            }
+                            self.signaling?.sendEncryptedSignal(
+                                sessionId: self.sessionId,
+                                payload: ["kind": "offer", "sdp": sdp.sdp]
+                            )
+                        }
                     }
                 }
             }
@@ -614,14 +885,21 @@ final class WebRtcController: NSObject, ObservableObject {
 
     private func startTelemetryPing() {
         telemetryTimer?.invalidate()
-        telemetryTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+        let id = sessionId
+        let timer = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.dcAuthenticated else { return }
-                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-                self.sendControlJson(["t": "ping", "ts": nowMs])
+                guard let self, self.sessionId == id, self.dcAuthenticated, self.foreground,
+                      !self.health.interrupted else { return }
+                let token = Int64(Date().timeIntervalSince1970 * 1000)
+                let now = self.uptime
+                self.heartbeats = self.heartbeats.filter { now - $0.value < 12 }
+                self.heartbeats[token] = now
+                self.sendControlJson(["t": "ping", "ts": token])
                 self.requestDashboard()
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        telemetryTimer = timer
     }
 
     private func handleControlMessage(_ data: Data) {
@@ -629,8 +907,13 @@ final class WebRtcController: NSObject, ObservableObject {
               let type = obj["t"] as? String else { return }
 
         guard dcAuthenticated || type == "auth_challenge" || type == "auth_ok" else { return }
+        if health.interrupted && dcAuthenticated {
+            finishRecovery(obj)
+            return
+        }
         switch type {
         case "auth_challenge":
+            guard !dcAuthenticated else { return }
             guard let hostNonce = obj["nonce"] as? String,
                   let keys else { return }
             let clientNonce = PairCrypto.randomHex(16)
@@ -661,6 +944,7 @@ final class WebRtcController: NSObject, ObservableObject {
             }
             guard !dcAuthenticated, !pendingClientNonce.isEmpty else { return }
             dcAuthenticated = true
+            health.authenticated(at: uptime)
             updateLock(obj["lockState"] as? String, screenOn: obj["screenOn"] as? Bool)
             videoQueue.async { [feed, videoChannel] in feed.channel = videoChannel }
             configureMonitor()
@@ -670,8 +954,6 @@ final class WebRtcController: NSObject, ObservableObject {
             }
             state = .streaming
             if let on = obj["screenOn"] as? Bool { telemetry.screenOn = on }
-            if connectionWake.pending { followLockTransition() }
-            handleConnectionWake(obj)
             requestVideoReset()
             requestDashboard()
             startTelemetryPing()
@@ -679,6 +961,10 @@ final class WebRtcController: NSObject, ObservableObject {
         case "dashboard":
             guard dcAuthenticated else { return }
             DashboardStore.shared.receive(data, for: device.id)
+
+        case "lock_status":
+            if let on = obj["screenOn"] as? Bool { telemetry.screenOn = on }
+            updateLock(obj["lockState"] as? String, screenOn: obj["screenOn"] as? Bool)
 
         case "wake_result":
             guard let id = obj["request"] as? String, connectionWake.matches(id) else { return }
@@ -728,25 +1014,35 @@ final class WebRtcController: NSObject, ObservableObject {
             }
 
         case "pong":
-            updateLock(obj["lockState"] as? String, screenOn: obj["screenOn"] as? Bool)
             let sentTs = (obj["ts"] as? Int64) ?? 0
-            if let expected = lockProbe, sentTs == expected {
+            if sentTs < 0 && !beforePrompt.isWaiting(for: sentTs) { return }
+            if sentTs >= 10_000_000_000_000 && sentTs != lockProbe { return }
+            updateLock(obj["lockState"] as? String, screenOn: obj["screenOn"] as? Bool)
+            if sentTs < 0 {
+                beforePrompt.receive(sentTs, screen: screen)
+            } else if let expected = lockProbe, sentTs == expected {
                 lockProbe = nil
                 handleConnectionWake(obj)
             }
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            if sentTs > 0 {
-                telemetry.rttMs = max(0, Int(nowMs - sentTs))
-            }
+            observeTelemetry(obj, token: sentTs)
             telemetry.fps = (obj["fps"] as? Int) ?? telemetry.fps
             telemetry.kbps = (obj["kbps"] as? Int) ?? telemetry.kbps
             telemetry.battery = (obj["battery"] as? Int) ?? telemetry.battery
             telemetry.charging = (obj["charging"] as? Bool) ?? telemetry.charging
             telemetry.screenOn = (obj["screenOn"] as? Bool) ?? telemetry.screenOn
 
-        case "host_error":
-            let msg = (obj["message"] as? String) ?? "被控端启动抓屏失败"
-            state = .error(msg)
+        case "host_error", "video_ended":
+            let code = obj["code"] as? String
+            if code == "video_start_failed" || type == "video_ended" {
+                if adaptive, quality.level > 0, foreground, screen.lock != nil, screen.lock != .unknown,
+                   !screen.black, !lastPictureWasProtected, screen.screenOn == true {
+                    lowerForStartup()
+                } else {
+                    recover("安卓画面中断")
+                }
+            } else {
+                stopWithError((obj["message"] as? String) ?? "请检查安卓端远控授权", notify: true)
+            }
 
         default:
             break
@@ -757,81 +1053,103 @@ final class WebRtcController: NSObject, ObservableObject {
 // MARK: - SignalingClientDelegate
 
 extension WebRtcController: SignalingClientDelegate {
-    nonisolated func signalingDidOpen() {
-        Task { @MainActor in
-            self.state = .connecting("信令已连，等待被控端在线…")
-        }
+    func signalingDidOpen() {
+        guard running else { return }
+        signalOnline = true
+        if !dcAuthenticated { state = .connecting("信令已连接，正在确认手机状态…") }
     }
 
-    nonisolated func signalingDidUpdatePeerState(hostOnline: Bool, clientOnline: Bool) {
-        Task { @MainActor in
-            if hostOnline {
-                if !self.sessionRequested {
-                    self.sessionRequested = true
-                    self.state = .connecting("正在唤醒 \(self.device.name) 并启动视频流…")
-                    self.signaling?.sendSessionRequest(
-                        sessionId: self.sessionId,
-                        quality: self.selectedQuality
-                    )
-                }
+    func signalingDidUpdatePeerState(hostOnline: Bool, clientOnline: Bool) {
+        guard running, !dcAuthenticated else { return }
+        if !hostOnline {
+            if sessionRequested || negotiating {
+                recover("安卓待机连接已断开")
             } else {
-                if self.state != .streaming {
-                    self.state = .waitingForHost
-                }
+                state = .waitingForHost
+                health.waitingForHost()
             }
+            return
         }
+        guard !sessionRequested else { return }
+        sessionRequested = true
+        health.negotiating(at: uptime)
+        state = .connecting("已找到 \(device.name)，正在请求连接…")
+        signaling?.sendSessionRequest(sessionId: sessionId, quality: selectedQuality)
     }
 
-    nonisolated func signalingDidReceiveSessionReady(sessionId: String, deviceName: String) {
-        Task { @MainActor in
-            guard sessionId == self.sessionId else { return }
-            self.beginWebRtcNegotiation()
-        }
+    func signalingDidReceiveSessionReady(sessionId: String, deviceName: String) {
+        guard running, self.sessionId == sessionId else { return }
+        beginWebRtcNegotiation()
     }
 
-    nonisolated func signalingDidReceiveDecrypted(sessionId: String, payload: [String: Any]) {
-        Task { @MainActor in
-            guard sessionId == self.sessionId, let pc = self.peerConnection else { return }
-            guard let kind = payload["kind"] as? String else { return }
-            switch kind {
-            case "answer":
-                guard let sdpStr = payload["sdp"] as? String else { return }
-                let remote = RTCSessionDescription(type: .answer, sdp: sdpStr)
-                pc.setRemoteDescription(remote) { [weak self] err in
-                    if let err {
-                        Task { @MainActor in self?.state = .error("Remote Answer 失败：\(err.localizedDescription)") }
+    func signalingDidReceiveDecrypted(sessionId: String, payload: [String: Any]) {
+        guard running, sessionId == self.sessionId, let kind = payload["kind"] as? String else { return }
+        if kind == "bye" {
+            stopWithError("安卓端已结束会话")
+            return
+        }
+        guard let pc = peerConnection else { return }
+        switch kind {
+        case "answer":
+            guard let sdpStr = payload["sdp"] as? String else { return }
+            let remote = RTCSessionDescription(type: .answer, sdp: sdpStr)
+            pc.setRemoteDescription(remote) { [weak self, weak pc] err in
+                Task { @MainActor in
+                    guard let self, let pc, self.peerConnection === pc else { return }
+                    guard err == nil else {
+                        self.recover("安卓端连接协商失败")
+                        return
                     }
+                    for candidate in self.candidates.activate() { pc.add(candidate) { _ in } }
                 }
-            case "ice":
-                guard let cand = payload["candidate"] as? String else { return }
-                let mid = (payload["sdpMid"] as? String) ?? "0"
-                let mLine = Int32((payload["sdpMLineIndex"] as? Int) ?? 0)
-                pc.add(RTCIceCandidate(sdp: cand, sdpMLineIndex: mLine, sdpMid: mid)) { _ in }
-            case "bye":
-                self.disconnect(sendBye: false)
-                self.state = .error("被控端已结束会话")
-            default:
-                break
             }
+        case "ice":
+            guard let cand = payload["candidate"] as? String, !cand.isEmpty else { return }
+            let mid = (payload["sdpMid"] as? String) ?? "0"
+            guard let line = Int32(exactly: (payload["sdpMLineIndex"] as? Int) ?? 0) else { return }
+            let candidate = RTCIceCandidate(sdp: cand, sdpMLineIndex: line, sdpMid: mid)
+            if let ready = candidates.accept(candidate) { pc.add(ready) { _ in } }
+        default:
+            break
         }
     }
 
-    nonisolated func signalingDidReceiveError(code: String, message: String) {
-        Task { @MainActor in
-            if code == "HOST_OFFLINE" {
-                self.state = .waitingForHost
-                self.sessionRequested = false
-            } else {
-                self.state = .error("\(code): \(message)")
+    func signalingDidReceiveError(code: String, message: String) {
+        guard running else { return }
+        if code == "HOST_OFFLINE" {
+            guard !dcAuthenticated else { return }
+            if negotiating {
+                recover("安卓暂时离线")
+                return
             }
+            state = .waitingForHost
+            health.waitingForHost()
+            sessionRequested = false
+        } else {
+            stopWithError("信令错误（\(code)）\(message)")
         }
     }
 
-    nonisolated func signalingDidClose(reason: String) {
-        Task { @MainActor in
-            if self.state != .idle && self.state != .streaming {
-                self.state = .error("信令断开：\(reason)")
-            }
+    func signalingDidClose(reason: String, retryable: Bool) {
+        guard running else { return }
+        signalOnline = false
+        guard retryable else {
+            stopWithError(reason)
+            return
+        }
+        guard dcAuthenticated else {
+            recover(retries.attempts >= 5 ? reason : "信令中断")
+            return
+        }
+        // The picture and controls may still be healthy. Rejoin the room without
+        // tearing down the peer or creating a fresh lock-approval allowance.
+        guard repairTask == nil, let delay = signalRetries.next() else { return }
+        let id = sessionId
+        repairTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, self.running, self.sessionId == id, self.dcAuthenticated else { return }
+            self.repairTask = nil
+            self.openSignal()
         }
     }
 }
@@ -850,11 +1168,11 @@ extension WebRtcController: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
         Task { @MainActor in
             guard self.peerConnection === peerConnection else { return }
-            if newState == .failed || newState == .disconnected {
-                self.cancelConnectionWake()
-                self.lockApproval.invalidate()
-                self.dismissRequest = nil
-                self.state = .error("WebRTC 连接中断，请点击重连")
+            switch newState {
+            case .disconnected: self.interrupted()
+            case .failed, .closed: self.recover("媒体连接中断")
+            case .connected, .completed: self.checkRecoveredTransport()
+            default: break
             }
         }
     }
@@ -874,7 +1192,12 @@ extension WebRtcController: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
         }
     }
 
-    nonisolated func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {}
+    nonisolated func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
+        Task { @MainActor in
+            guard self.controlChannel === dataChannel || self.videoChannel === dataChannel else { return }
+            if dataChannel.readyState == .closed { self.recover("远控通道已关闭") }
+        }
+    }
 
     nonisolated func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
         let label = dataChannel.label

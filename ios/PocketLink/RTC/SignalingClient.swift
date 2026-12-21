@@ -23,15 +23,17 @@ struct VideoQualityPreset: Equatable, Hashable {
     static let defaultPreset = presets[1]
 }
 
+@MainActor
 protocol SignalingClientDelegate: AnyObject {
     func signalingDidOpen()
     func signalingDidUpdatePeerState(hostOnline: Bool, clientOnline: Bool)
     func signalingDidReceiveSessionReady(sessionId: String, deviceName: String)
     func signalingDidReceiveDecrypted(sessionId: String, payload: [String: Any])
     func signalingDidReceiveError(code: String, message: String)
-    func signalingDidClose(reason: String)
+    func signalingDidClose(reason: String, retryable: Bool)
 }
 
+@MainActor
 final class SignalingClient {
     private let device: PairedDevice
     private let keys: DerivedPairKeys
@@ -39,14 +41,15 @@ final class SignalingClient {
 
     private let session: URLSession
     private var webSocketTask: URLSessionWebSocketTask?
-    private var pingTimer: Timer?
+    private var heartbeat: Task<Void, Never>?
+    private var awaitingPong = false
     private var isStopped = false
 
     init(device: PairedDevice, keys: DerivedPairKeys) {
         self.device = device
         self.keys = keys
         let config = URLSessionConfiguration.default
-        config.waitsForConnectivity = true
+        config.waitsForConnectivity = false
         self.session = URLSession(configuration: config)
     }
 
@@ -95,6 +98,7 @@ final class SignalingClient {
             return IceFetchResult(turnEnabled: false, servers: fallback)
         }
         var req = URLRequest(url: url)
+        req.timeoutInterval = 8
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = Data("{}".utf8)
@@ -130,10 +134,11 @@ final class SignalingClient {
     func connect() {
         isStopped = false
         guard let url = URL(string: "\(baseWsUrl())/ws/\(keys.roomId)") else {
-            delegate?.signalingDidClose(reason: "无效的信令地址")
+            delegate?.signalingDidClose(reason: "无效的信令地址", retryable: false)
             return
         }
         var req = URLRequest(url: url)
+        req.timeoutInterval = 15
         applyAuthHeaders(to: &req, action: "ws")
 
         let task = session.webSocketTask(with: req)
@@ -144,12 +149,11 @@ final class SignalingClient {
 
     func disconnect() {
         isStopped = true
-        DispatchQueue.main.async { [weak self] in
-            self?.pingTimer?.invalidate()
-            self?.pingTimer = nil
-        }
+        heartbeat?.cancel()
+        heartbeat = nil
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
+        session.invalidateAndCancel()
     }
 
     func sendSessionRequest(sessionId: String, quality: VideoQualityPreset) {
@@ -199,7 +203,11 @@ final class SignalingClient {
     }
 
     private func sendRawText(_ text: String) {
-        webSocketTask?.send(.string(text)) { _ in }
+        guard let socket = webSocketTask else { return }
+        socket.send(.string(text)) { [weak self] error in
+            guard let error else { return }
+            Task { @MainActor in self?.failed(socket, error) }
+        }
     }
 
     private static func connectionMessage(for error: Error, response: URLResponse?) -> String {
@@ -220,33 +228,52 @@ final class SignalingClient {
         }
     }
 
+    private func failed(_ socket: URLSessionWebSocketTask, _ error: Error) {
+        guard !isStopped, webSocketTask === socket else { return }
+        let http = (socket.response as? HTTPURLResponse)?.statusCode ?? 0
+        let replaced = socket.closeCode.rawValue == 4001
+        let reason = replaced ? "此连接已被另一台控制端替换" :
+            Self.connectionMessage(for: error, response: socket.response)
+        let retryable = !replaced && ![401, 403, 404].contains(http)
+        disconnect()
+        delegate?.signalingDidClose(reason: reason, retryable: retryable)
+    }
+
+    private func startHeartbeat(_ socket: URLSessionWebSocketTask) {
+        heartbeat?.cancel()
+        heartbeat = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(25)) } catch { return }
+                guard self?.webSocketTask === socket else { return }
+                self?.awaitingPong = true
+                self?.sendRawText("ping")
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard let self, self.webSocketTask === socket else { return }
+                if self.awaitingPong {
+                    self.failed(socket, URLError(.timedOut))
+                    return
+                }
+            }
+        }
+    }
+
     private func receiveLoop(task: URLSessionWebSocketTask, opening: Bool = false) {
         task.receive { [weak self] result in
-            guard let self, !self.isStopped, self.webSocketTask === task else { return }
-            switch result {
-            case .success(let message):
-                if opening {
-                    self.delegate?.signalingDidOpen()
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.webSocketTask === task else { return }
-                        self.pingTimer?.invalidate()
-                        self.pingTimer = Timer.scheduledTimer(withTimeInterval: 40, repeats: true) { [weak self] _ in
-                            self?.sendRawText("ping")
-                        }
+            Task { @MainActor [weak self] in
+                guard let self, !self.isStopped, self.webSocketTask === task else { return }
+                switch result {
+                case .success(let message):
+                    if opening {
+                        self.startHeartbeat(task)
+                        self.delegate?.signalingDidOpen()
                     }
-                }
-                if case .string(let text) = message, text != "pong", text != "ping" {
-                    self.handleIncomingText(text)
-                }
-                self.receiveLoop(task: task)
-            case .failure(let error):
-                let reason = Self.connectionMessage(for: error, response: task.response)
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.webSocketTask === task else { return }
-                    self.pingTimer?.invalidate()
-                    self.pingTimer = nil
-                    self.webSocketTask = nil
-                    self.delegate?.signalingDidClose(reason: reason)
+                    if case .string(let text) = message {
+                        if text == "pong" { self.awaitingPong = false }
+                        else if text != "ping" { self.handleIncomingText(text) }
+                    }
+                    if self.webSocketTask === task { self.receiveLoop(task: task) }
+                case .failure(let error):
+                    self.failed(task, error)
                 }
             }
         }
@@ -285,6 +312,10 @@ final class SignalingClient {
                 return
             }
             delegate?.signalingDidReceiveDecrypted(sessionId: sessionId, payload: payload)
+        case "bye":
+            if let id = obj["sessionId"] as? String {
+                delegate?.signalingDidReceiveDecrypted(sessionId: id, payload: ["kind": "bye"])
+            }
         case "error":
             let code = (obj["code"] as? String) ?? "UNKNOWN"
             let message = (obj["message"] as? String) ?? "信令错误"

@@ -5,7 +5,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
@@ -16,6 +23,7 @@ import com.pocketlink.host.MainActivity
 import com.pocketlink.host.PocketLinkApp
 import com.pocketlink.host.crypto.HostConfigStore
 import com.pocketlink.host.crypto.PairCrypto
+import com.pocketlink.host.rtc.HostConnection
 import com.pocketlink.host.rtc.SessionLiveStats
 import com.pocketlink.host.rtc.SignalingCallbacks
 import com.pocketlink.host.rtc.SignalingClient
@@ -29,6 +37,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 data class HostServiceState(
@@ -82,7 +94,32 @@ class PocketLinkHostService : Service() {
         private const val NOTIF_ID = 4001
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // One owner for setup, replacement, network callbacks, and the foreground notification.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val sessions = HostConnection()
+    private var setupJob: Job? = null
+    private var offlineJob: Job? = null
+    private var setupTimeout: Job? = null
+    private var previousRoute: Network? = null
+    private var seenRoute = false
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val routes = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (seenRoute && previousRoute != network) signalingClient?.networkChanged()
+            previousRoute = network
+            seenRoute = true
+        }
+        override fun onLost(network: Network) {
+            if (previousRoute == network) previousRoute = null
+        }
+    }
+
+    private val powerEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Send a fresh sample only over an already authenticated channel.
+            activeSession?.reportScreenState()
+        }
+    }
     private lateinit var configStore: HostConfigStore
     private var signalingClient: SignalingClient? = null
     @Volatile
@@ -93,6 +130,16 @@ class PocketLinkHostService : Service() {
         super.onCreate()
         configStore = HostConfigStore(this)
         ensureChannel()
+        runCatching {
+            previousRoute = connectivity?.activeNetwork
+            seenRoute = true
+            connectivity?.registerDefaultNetworkCallback(routes, Handler(Looper.getMainLooper()))
+        }
+        ContextCompat.registerReceiver(this, powerEvents, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -118,8 +165,7 @@ class PocketLinkHostService : Service() {
     }
 
     private fun restartSignaling() {
-        activeSession?.close("host_reloaded")
-        activeSession = null
+        endCurrent("host_reloaded")
         signalingClient?.stop()
         signalingClient = null
 
@@ -138,13 +184,22 @@ class PocketLinkHostService : Service() {
                     HostServiceController.update {
                         it.copy(signalingConnected = connected, signalingStatus = message)
                     }
-                    updateNotification(message)
+                    if (activeSession == null) updateNotification(message)
                 }
 
                 override fun onPeerState(hostOnline: Boolean, clientOnline: Boolean) {
                     HostServiceController.update { it.copy(clientOnline = clientOnline) }
+                    offlineJob?.cancel()
+                    val ticket = sessions.current ?: return
                     if (!clientOnline) {
-                        activeSession?.close("client_offline")
+                        activeSession?.cancelPendingLockAction()
+                        // A signaling reconnect can briefly make the client disappear.
+                        offlineJob = scope.launch {
+                            delay(8_000)
+                            if (sessions.owns(ticket) && activeSession?.controlIsLive != true) {
+                                endCurrent("client_offline")
+                            }
+                        }
                     }
                 }
 
@@ -160,7 +215,7 @@ class PocketLinkHostService : Service() {
                 }
 
                 override fun onBye(sessionId: String?, reason: String?) {
-                    activeSession?.close(reason ?: "bye")
+                    if (sessions.matches(sessionId)) endCurrent("client_bye")
                 }
             }
         )
@@ -169,8 +224,10 @@ class PocketLinkHostService : Service() {
     }
 
     private fun startRemoteSession(sessionId: String, requestedVideo: ScrcpyVideoConfig?) {
-        activeSession?.close("replaced_by_new_session")
-        activeSession = null
+        val sig = signalingClient ?: return
+        if (sessions.matches(sessionId) || sessionId.isBlank()) return
+        endCurrent("replaced_by_new_session")
+        val ticket = sessions.begin(sessionId) ?: return
         acquireSessionWakeLock()
 
         val app = application as PocketLinkApp
@@ -182,46 +239,76 @@ class PocketLinkHostService : Service() {
             maxFps = configStore.getVideoMaxFps()
         )
         val cfg = requestedVideo ?: defaultCfg
-        val sig = signalingClient ?: return
-
-        scope.launch(Dispatchers.IO) {
-            val ice = sig.fetchIceServers()
-            val session = WebRtcHostSession(
-                context = this@PocketLinkHostService,
-                sessionId = sessionId,
-                deviceName = identity.deviceName,
-                keys = keys,
-                activationManager = app.activationManager,
-                initialVideoConfig = cfg,
-                notificationSyncEnabled = configStore.isNotificationSyncEnabled(),
-                sendSignal = { payload -> sig.sendEncryptedSignal(sessionId, payload) },
-                onStatsUpdate = { stats ->
-                    HostServiceController.update { it.copy(streamingActive = true, liveStats = stats) }
-                    updateNotification("远控中 ${stats.width}×${stats.height} · ${stats.fps}fps · ${stats.kbps}kbps")
-                },
-                onSessionClosed = { reason ->
-                    if (activeSession?.sessionId == sessionId) {
-                        activeSession = null
-                    }
-                    releaseSessionWakeLock()
-                    HostServiceController.update {
-                        it.copy(
-                            streamingActive = false,
-                            streamingStartedAtMs = 0L,
-                            liveStats = SessionLiveStats()
-                        )
-                    }
-                    updateNotification("信令已在线（待机低功耗 · 上次结束: $reason）")
-                }
-            )
-            activeSession = session
-            session.initialize(ice)
-            HostServiceController.update {
-                it.copy(streamingActive = true, streamingStartedAtMs = System.currentTimeMillis())
-            }
-            updateNotification("正在与 iPhone 建立 P2P/WebRTC 连接…")
-            sig.sendSessionReady(sessionId)
+        setupTimeout = scope.launch {
+            delay(35_000)
+            if (sessions.owns(ticket) && activeSession?.authenticated != true) endCurrent("session_timeout")
         }
+        setupJob = scope.launch {
+            var starting: WebRtcHostSession? = null
+            try {
+                val ice = sig.fetchIceServers()
+                if (!sessions.owns(ticket)) return@launch
+                val session = WebRtcHostSession(
+                    context = this@PocketLinkHostService,
+                    sessionId = sessionId,
+                    deviceName = identity.deviceName,
+                    keys = keys,
+                    activationManager = app.activationManager,
+                    initialVideoConfig = cfg,
+                    notificationSyncEnabled = configStore.isNotificationSyncEnabled(),
+                    sendSignal = { payload ->
+                        scope.launch {
+                            if (sessions.owns(ticket)) sig.sendEncryptedSignal(sessionId, payload)
+                        }
+                    },
+                    onStatsUpdate = { stats ->
+                        scope.launch {
+                            if (sessions.owns(ticket)) {
+                                HostServiceController.update { it.copy(streamingActive = true, liveStats = stats) }
+                                updateNotification("远控中 ${stats.width}×${stats.height} · ${stats.fps}fps · ${stats.kbps}kbps")
+                            }
+                        }
+                    },
+                    onSessionClosed = {
+                        scope.launch {
+                            if (sessions.owns(ticket)) endCurrent("session_closed")
+                        }
+                    }
+                )
+                starting = session
+                withContext(Dispatchers.IO) { session.initialize(ice) }
+                if (!sessions.owns(ticket) || session.isClosed) return@launch
+                activeSession = session
+                starting = null
+                HostServiceController.update {
+                    it.copy(streamingActive = true, streamingStartedAtMs = System.currentTimeMillis())
+                }
+                updateNotification("正在与 iPhone 建立连接…")
+                sig.sendSessionReady(sessionId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (sessions.owns(ticket)) endCurrent("setup_failed")
+            } finally {
+                starting?.close("setup_cancelled")
+            }
+        }
+    }
+
+    private fun endCurrent(reason: String) {
+        val ticket = sessions.current ?: return
+        if (!sessions.end(ticket)) return
+        offlineJob?.cancel()
+        setupTimeout?.cancel()
+        setupJob?.cancel()
+        val previous = activeSession
+        activeSession = null
+        previous?.close(reason)
+        releaseSessionWakeLock()
+        HostServiceController.update {
+            it.copy(streamingActive = false, streamingStartedAtMs = 0L, liveStats = SessionLiveStats())
+        }
+        updateNotification(HostServiceController.state.value.signalingStatus)
     }
 
     private fun acquireSessionWakeLock() {
@@ -241,8 +328,8 @@ class PocketLinkHostService : Service() {
     }
 
     private fun tearDownAll() {
-        activeSession?.close("service_stopped")
-        activeSession = null
+        sessions.current?.let { signalingClient?.sendBye(it.id, "service_stopped") }
+        endCurrent("service_stopped")
         signalingClient?.stop()
         signalingClient = null
         releaseSessionWakeLock()
@@ -269,7 +356,13 @@ class PocketLinkHostService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, PocketLinkHostService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setOnlyAlertOnce(true)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止待机", stop)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setContentTitle("PocketLink 被控端")
             .setContentText(statusText)
@@ -283,7 +376,7 @@ class PocketLinkHostService : Service() {
             this,
             NOTIF_ID,
             buildNotification(statusText),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         )
     }
 
@@ -295,6 +388,8 @@ class PocketLinkHostService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        runCatching { connectivity?.unregisterNetworkCallback(routes) }
+        runCatching { unregisterReceiver(powerEvents) }
         tearDownAll()
         scope.cancel()
         super.onDestroy()

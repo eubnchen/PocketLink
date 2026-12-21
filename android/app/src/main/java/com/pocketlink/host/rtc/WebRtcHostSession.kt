@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import com.pocketlink.host.activation.ActivationManager
+import com.pocketlink.host.activation.RemoteStreamSlot
 import com.pocketlink.host.activation.ScrcpySessionHandle
 import com.pocketlink.host.crypto.DerivedPairKeys
 import com.pocketlink.host.crypto.PairCrypto
@@ -24,6 +25,9 @@ import com.pocketlink.host.service.ScreenGuard
 import com.pocketlink.host.service.NotificationRingBuffer
 import com.pocketlink.host.service.SyncedNotificationItem
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -98,6 +102,7 @@ class WebRtcHostSession(
     private val usageStarted = AtomicBoolean(false)
     private val clockSampler = LockClockSampler(context, usageToken)
     private val dcAuthenticated = AtomicBoolean(false)
+    private val challengeSent = AtomicBoolean(false)
     private val hostAuthNonce = PairCrypto.randomHex(16)
     private val clipboardSeq = AtomicLong(1L)
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -115,7 +120,25 @@ class WebRtcHostSession(
     @Volatile
     private var controlWriter: ScrcpyControlWriter? = null
     @Volatile
-    private var scrcpyJobs: List<Job> = emptyList()
+    private var streamJob: Job? = null
+    private val streamLock = Any()
+    private val remoteCandidates = EarlyCandidates<IceCandidate>()
+    @Volatile private var lastControlAt = 0L
+    @Volatile private var interrupted = false
+
+    val isClosed: Boolean get() = closed.get()
+    val authenticated: Boolean get() = dcAuthenticated.get() && !closed.get()
+    val controlIsLive: Boolean get() = authenticated && !interrupted &&
+        SystemClock.elapsedRealtime() - lastControlAt < 8_000
+
+    fun reportScreenState() {
+        if (!authenticated) return
+        sendControlJson(JSONObject().put("t", "lock_status")
+            .put("screenOn", powerManager.isInteractive)
+            .put("lockState", ScreenGuard.state(context).wire))
+    }
+
+    fun cancelPendingLockAction() { keyguard.cancelIfPending() }
 
     @Volatile
     private var currentWidth = 1080
@@ -158,7 +181,13 @@ class WebRtcHostSession(
             override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
                 Log.i(TAG, "ICE state=$state")
-                if (state == PeerConnection.IceConnectionState.DISCONNECTED) keyguard.cancel()
+                if (state == PeerConnection.IceConnectionState.DISCONNECTED) {
+                    interrupted = true
+                    cancelPendingLockAction()
+                } else if (state == PeerConnection.IceConnectionState.CONNECTED ||
+                    state == PeerConnection.IceConnectionState.COMPLETED) {
+                    interrupted = false
+                }
                 if (state == PeerConnection.IceConnectionState.FAILED ||
                     state == PeerConnection.IceConnectionState.CLOSED
                 ) {
@@ -210,13 +239,15 @@ class WebRtcHostSession(
                 if (sdp.isEmpty()) return
                 val remote = SessionDescription(SessionDescription.Type.OFFER, sdp)
                 pc.setRemoteDescription(SimpleSdpObserver("setRemoteOffer") { ok ->
+                    if (closed.get()) return@SimpleSdpObserver
                     if (!ok) {
                         close("set_remote_offer_failed")
                         return@SimpleSdpObserver
                     }
+                    remoteCandidates.ready().forEach { pc.addIceCandidate(it) }
                     pc.createAnswer(object : SimpleSdpObserver("createAnswer", {}) {
                         override fun onCreateSuccess(answer: SessionDescription?) {
-                            if (answer == null) return
+                            if (answer == null || closed.get()) return
                             pc.setLocalDescription(SimpleSdpObserver("setLocalAnswer") { setOk ->
                                 if (setOk) {
                                     sendSignal(
@@ -242,13 +273,14 @@ class WebRtcHostSession(
                 if (cand.isEmpty()) return
                 val mid = payload.optString("sdpMid", "0")
                 val mLine = payload.optInt("sdpMLineIndex", 0)
-                pc.addIceCandidate(IceCandidate(mid, mLine, cand))
+                remoteCandidates.accept(IceCandidate(mid, mLine, cand))?.let { pc.addIceCandidate(it) }
             }
             "bye" -> close("remote_bye")
         }
     }
 
     private fun attachVideoChannel(dc: DataChannel) {
+        if (closed.get() || videoChannel != null) return
         videoChannel = dc
         dc.registerObserver(object : DataChannel.Observer {
             override fun onBufferedAmountChange(previousAmount: Long) = Unit
@@ -256,10 +288,20 @@ class WebRtcHostSession(
                 Log.i(TAG, "video DC state=${dc.state()}")
                 if (dc.state() == DataChannel.State.OPEN && dcAuthenticated.get()) {
                     ensureScrcpyStarted()
+                } else if (dc.state() == DataChannel.State.CLOSED) {
+                    close("video_channel_closed")
                 }
             }
             override fun onMessage(buffer: DataChannel.Buffer) = Unit
         })
+        // Fast peers may be OPEN before the observer was installed.
+        ensureScrcpyStarted()
+    }
+
+    private fun challengeIfOpen(dc: DataChannel) {
+        if (closed.get() || controlChannel !== dc || dc.state() != DataChannel.State.OPEN ||
+            !challengeSent.compareAndSet(false, true)) return
+        sendControlJson(JSONObject().put("t", "auth_challenge").put("nonce", hostAuthNonce))
     }
 
     private fun attachControlChannel(dc: DataChannel) {
@@ -272,11 +314,7 @@ class WebRtcHostSession(
                 val state = dc.state()
                 Log.i(TAG, "control DC state=$state")
                 if (state == DataChannel.State.OPEN) {
-                    sendControlJson(
-                        JSONObject()
-                            .put("t", "auth_challenge")
-                            .put("nonce", hostAuthNonce)
-                    )
+                    challengeIfOpen(dc)
                 } else if (state == DataChannel.State.CLOSING || state == DataChannel.State.CLOSED) {
                     keyguard.cancel()
                     if (state == DataChannel.State.CLOSED) close("control_channel_closed")
@@ -292,9 +330,10 @@ class WebRtcHostSession(
                 handleControlBytes(bytes)
             }
         })
+        challengeIfOpen(dc)
     }
 
-    private fun allowsInput() = !closed.get() &&
+    private fun allowsInput() = authenticated && !interrupted &&
         ScreenGuard.state(context).allowsInput(powerManager.isInteractive)
 
     private fun handleControlBytes(bytes: ByteArray) {
@@ -306,7 +345,8 @@ class WebRtcHostSession(
             return
         }
 
-        if (!dcAuthenticated.get()) return
+        if (!authenticated) return
+        lastControlAt = SystemClock.elapsedRealtime()
         val writer = controlWriter ?: return
         when (val frame = BinaryControlParser.parse(bytes)) {
             is BinaryControlFrame.Touch -> {
@@ -350,6 +390,7 @@ class WebRtcHostSession(
     private fun handleControlJson(obj: JSONObject) {
         val type = obj.optString("t")
         if (type == "auth_response") {
+            if (!challengeSent.get() || dcAuthenticated.get()) return
             val clientNonce = obj.optString("nonce")
             val providedMac = obj.optString("mac")
             val expectedMac = PairCrypto.computeDcAuthMac(keys.dcAuthKey, hostAuthNonce, clientNonce)
@@ -359,7 +400,17 @@ class WebRtcHostSession(
                     expectedMac.toByteArray(StandardCharsets.UTF_8)
                 )
             ) {
-                dcAuthenticated.set(true)
+                if (!dcAuthenticated.compareAndSet(false, true)) return
+                lastControlAt = SystemClock.elapsedRealtime()
+                scope.launch {
+                    while (isActive && authenticated) {
+                        delay(5_000)
+                        if (SystemClock.elapsedRealtime() - lastControlAt > 30_000) {
+                            close("control_timeout")
+                            break
+                        }
+                    }
+                }
                 val serverMac = PairCrypto.computeDcAuthMac(keys.dcAuthKey, clientNonce, hostAuthNonce)
                 sendControlJson(
                     JSONObject()
@@ -383,7 +434,8 @@ class WebRtcHostSession(
             return
         }
 
-        if (!dcAuthenticated.get()) return
+        if (!authenticated) return
+        lastControlAt = SystemClock.elapsedRealtime()
         val writer = controlWriter
 
         when (type) {
@@ -392,13 +444,13 @@ class WebRtcHostSession(
         }
 
         when (type) {
-            "wake_keyguard" -> requestKeyguardWake(obj.opt("request") as? String ?: return)
+            "wake_keyguard" -> if (!interrupted) requestKeyguardWake(obj.opt("request") as? String ?: return)
             "dismiss_keyguard" -> {
                 val channel = controlChannel ?: return
                 val request = obj.opt("request") as? String ?: return
-                if (closed.get() || !keyguard.claimDismissal(request)) return
+                if (closed.get() || interrupted || !keyguard.claimDismissal(request)) return
                 val started = SystemClock.elapsedRealtime()
-                fun active() = !closed.get() && dcAuthenticated.get() &&
+                fun active() = authenticated && !interrupted &&
                     channel === controlChannel && !keyguard.cancelled
                 // Check once on receipt and again on the main thread. A stale request
                 // must not survive a power change, a locked phone or a disconnected peer.
@@ -455,7 +507,7 @@ class WebRtcHostSession(
                 }
             }
             "wake" -> {
-                if (writer == null) return
+                if (writer == null || interrupted) return
                 runCatching { wakeScreen(writer) }
             }
             "display_power" -> {
@@ -477,8 +529,12 @@ class WebRtcHostSession(
                     bitrate = obj.optInt("bitrate", currentVideoConfig.bitrate),
                     maxFps = obj.optInt("maxFps", currentVideoConfig.maxFps)
                 )
-                currentVideoConfig = updated
-                restartScrcpyWithConfig(updated)
+                if (updated != currentVideoConfig || scrcpyHandle == null) {
+                    currentVideoConfig = updated
+                    restartScrcpyWithConfig(updated)
+                } else {
+                    runCatching { writer?.resetVideo() }
+                }
             }
             "clip_set" -> {
                 if (writer == null) return
@@ -520,7 +576,7 @@ class WebRtcHostSession(
         val wasOn = powerManager.isInteractive
 
         scope.launch {
-            fun activeSession() = isActive && !closed.get() && !keyguard.cancelled &&
+            fun activeSession() = isActive && !closed.get() && !interrupted && !keyguard.cancelled &&
                 dcAuthenticated.get() && channel === controlChannel
 
             fun connected() = activeSession() && channel.state() == DataChannel.State.OPEN
@@ -561,67 +617,86 @@ class WebRtcHostSession(
 
     @Synchronized
     private fun ensureScrcpyStarted() {
-        if (closed.get() || scrcpyHandle != null) return
-        restartScrcpyWithConfig(currentVideoConfig)
+        if (!authenticated || videoChannel?.state() != DataChannel.State.OPEN) return
+        restartScrcpyWithConfig(currentVideoConfig, onlyIfIdle = true)
     }
 
-    private fun restartScrcpyWithConfig(config: ScrcpyVideoConfig) {
-        stopScrcpyInternal()
-        val job = scope.launch(Dispatchers.IO) {
-            try {
-                val handle = activationManager.startScrcpy(config)
-                if (closed.get()) {
-                    handle.close()
-                    return@launch
-                }
+    private fun restartScrcpyWithConfig(config: ScrcpyVideoConfig, onlyIfIdle: Boolean = false) {
+        synchronized(streamLock) {
+            if (closed.get() || (onlyIfIdle && streamJob != null)) return
+            stopStreamLocked()
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                // A second channel opening or a quality change must never start a
+                // second encoder while the previous handshake is still returning.
+                RemoteStreamSlot.use { runStream(config) }
+            }
+            streamJob = job
+            job.start()
+        }
+    }
+
+    private suspend fun runStream(config: ScrcpyVideoConfig) {
+        val owner = kotlinx.coroutines.currentCoroutineContext()[Job] ?: return
+        fun current() = owner.isActive && authenticated && streamJob === owner
+        var stream: ScrcpySessionHandle? = null
+        try {
+            if (!current()) return
+            val handle = activationManager.startScrcpy(config)
+            stream = handle
+            synchronized(streamLock) {
+                if (!current()) return
                 scrcpyHandle = handle
                 controlWriter = ScrcpyControlWriter(handle.controlOutput)
-
-                val videoReader = ScrcpyVideoReader(handle.videoInput)
-                val handshake = videoReader.readHandshake()
-                Log.i(TAG, "scrcpy v5.1 video ready: device=${handshake.deviceName}")
-
-                val clipJob = launch(Dispatchers.IO) {
-                    val devReader = ScrcpyDeviceMessageReader(handle.controlInput)
-                    while (isActive && !closed.get()) {
-                        val msg = runCatching { devReader.readNext() }.getOrNull() ?: break
-                        if (msg is ScrcpyDeviceMessage.Clipboard) {
-                            if (msg.text != lastClipboardFromClient) {
-                                sendControlJson(
-                                    JSONObject()
-                                        .put("t", "clip_sync")
-                                        .put("text", msg.text)
-                                )
-                            }
-                        }
+            }
+            val video = ScrcpyVideoReader(handle.videoInput)
+            video.readHandshake()
+            if (!current()) return
+            val clipJob = scope.launch {
+                val messages = ScrcpyDeviceMessageReader(handle.controlInput)
+                while (isActive && current()) {
+                    val msg = runCatching { messages.readNext() }.getOrNull() ?: break
+                    if (current() && msg is ScrcpyDeviceMessage.Clipboard && msg.text != lastClipboardFromClient) {
+                        sendControlJson(JSONObject().put("t", "clip_sync").put("text", msg.text))
                     }
                 }
-
-                val videoJob = launch(Dispatchers.IO) {
-                    pumpVideoLoop(videoReader)
-                }
-
-                scrcpyJobs = listOf(clipJob, videoJob)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed starting scrcpy: ${e.message}", e)
-                sendControlJson(
-                    JSONObject()
-                        .put("t", "host_error")
-                        .put("message", e.message ?: "启动 scrcpy-server 失败")
-                )
             }
+            try {
+                pumpVideoLoop(video, ::current)
+            } finally {
+                clipJob.cancel()
+            }
+            if (current()) sendControlJson(JSONObject().put("t", "video_ended"))
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            if (current()) {
+                val activation = listOf("未激活", "无线调试未连接", "Shizuku 未运行").any {
+                    e.message?.startsWith(it) == true
+                }
+                sendControlJson(JSONObject().put("t", "host_error")
+                    .put("code", if (activation) "activation_required" else "video_start_failed")
+                    .put("message", if (activation) "请先在安卓端完成远控授权" else "安卓暂时无法启动画面"))
+            }
+        } finally {
+            synchronized(streamLock) {
+                if (streamJob === owner) {
+                    streamJob = null
+                    controlWriter = null
+                    scrcpyHandle = null
+                    lastConfigFrame = null
+                }
+            }
+            runCatching { stream?.close() }
         }
-        scrcpyJobs = listOf(job)
     }
 
-    private fun pumpVideoLoop(reader: ScrcpyVideoReader) {
+    private fun pumpVideoLoop(reader: ScrcpyVideoReader, current: () -> Boolean) {
         var droppingUntilKeyframe = false
         var lastResetRequestMs = 0L
         var windowStartMs = System.currentTimeMillis()
         var windowFrames = 0
         var windowBytes = 0L
 
-        while (!closed.get()) {
+        while (current()) {
             val packet = try {
                 reader.readNextPacket()
             } catch (e: Exception) {
@@ -629,6 +704,7 @@ class WebRtcHostSession(
                 break
             } ?: break
 
+            if (!current()) break
             when (packet) {
                 is ScrcpyVideoPacket.SessionMeta -> {
                     currentWidth = packet.width
@@ -764,12 +840,15 @@ class WebRtcHostSession(
         return pct to charging
     }
 
-    private fun stopScrcpyInternal() {
-        scrcpyJobs.forEach { it.cancel() }
-        scrcpyJobs = emptyList()
+    private fun stopStreamLocked() {
+        val old = scrcpyHandle
+        streamJob?.cancel()
+        streamJob = null
         controlWriter = null
-        runCatching { scrcpyHandle?.close() }
         scrcpyHandle = null
+        lastConfigFrame = null
+        // Closing the old pipes unblocks the readers. Do not block the WebRTC callback.
+        if (old != null) CoroutineScope(Dispatchers.IO).launch { old.close() }
     }
 
     fun close(reason: String) {
@@ -777,13 +856,21 @@ class WebRtcHostSession(
         keyguard.cancel()
         HostDashboard.stopped(usageToken)
         NotificationRingBuffer.removeListener(notifListener)
-        stopScrcpyInternal()
-        runCatching { videoChannel?.close() }
-        runCatching { controlChannel?.close() }
-        runCatching { peerConnection?.close() }
-        runCatching { peerConnection?.dispose() }
+        synchronized(streamLock) { stopStreamLocked() }
+        val pc = peerConnection
         peerConnection = null
+        val video = videoChannel
+        val control = controlChannel
+        videoChannel = null
+        controlChannel = null
         scope.cancel()
+        // WebRTC forbids disposing a PeerConnection from one of its own callbacks.
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { video?.close() }
+            runCatching { control?.close() }
+            runCatching { pc?.close() }
+            runCatching { pc?.dispose() }
+        }
         onSessionClosed(reason)
     }
 }

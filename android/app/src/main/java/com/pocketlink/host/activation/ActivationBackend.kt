@@ -5,6 +5,8 @@ import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class ScrcpySessionHandle(
     val backendName: String,
@@ -16,7 +18,9 @@ class ScrcpySessionHandle(
 ) : Closeable {
     private val closed = AtomicBoolean(false)
 
-    override fun close() {
+    // A second caller must wait until the backend's actual stop callback has
+    // finished, even after a pipe close unblocks the reader on a different thread.
+    @Synchronized override fun close() {
         if (closed.compareAndSet(false, true)) {
             runCatching { videoInput.close() }
             runCatching { controlInput.close() }
@@ -24,6 +28,13 @@ class ScrcpySessionHandle(
             runCatching { onClose() }
         }
     }
+}
+
+/** Both backends have a single process-wide active server. A new WebRTC session
+ * must not start one while an older session is still detaching its sockets. */
+internal object RemoteStreamSlot {
+    private val lock = Mutex()
+    suspend fun use(block: suspend () -> Unit) = lock.withLock { block() }
 }
 
 interface ActivationBackend {

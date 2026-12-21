@@ -65,7 +65,7 @@ struct RemoteLockApprovalTests {
 
     @Test func onlyAConfirmedAndroidChallengeArmsVerification() {
         var gate = RemoteLockApproval()
-        for lock: RemoteScreenStatus.Lock? in [nil, .unknown, .open, .showing] {
+        for lock: RemoteScreenStatus.Lock? in [nil, .unknown, .open] {
             gate.observe(lock, enabled: true)
             #expect(gate.id == nil)
         }

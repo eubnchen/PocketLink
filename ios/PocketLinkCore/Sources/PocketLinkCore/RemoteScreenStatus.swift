@@ -23,6 +23,13 @@ public struct RemoteScreenStatus: Equatable, Sendable {
         black && !waitingForPicture && (lock == nil || lock == .open)
     }
 
+    /// On an awake host, wait for a visible frame from this lock transition.
+    /// A sleeping host can report a real lock without producing any video.
+    public var canCheckLock: Bool {
+        guard lock == .authenticationRequired || lock == .showing, let screenOn else { return false }
+        return !screenOn || (!waitingForPicture && !black)
+    }
+
     public var canRequestDismissal: Bool {
         lock == .showing && screenOn == true && !waitingForPicture && !black
     }
@@ -42,7 +49,10 @@ public struct RemoteScreenStatus: Equatable, Sendable {
         if value != nil || previous != nil {
             lock = value.flatMap(Lock.init(rawValue:)) ?? .unknown
         }
-        if resumed || (wasLocked && lock == .open) {
+        let enteredSwipe = lock == .showing && (previous == .open || previous == .unknown || previous == nil)
+        let newLock = (lock == .authenticationRequired || enteredSwipe) && previous != lock &&
+            screenOn == true && !waitingForPicture
+        if resumed || newLock || (wasLocked && lock == .open) {
             waitingForPicture = true
             return true
         }

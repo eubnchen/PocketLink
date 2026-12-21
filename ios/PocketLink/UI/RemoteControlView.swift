@@ -5,14 +5,12 @@ import UIKit
 struct RemoteControlView: View {
     let device: PairedDevice
     @ObservedObject var settings: AppSettingsStore
-    let wakeOnEntry: Bool
+    let checkLock: Bool
     let onExit: () -> Void
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
-    @State private var accessTask: Task<Void, Never>?
-    @State private var attempted = false
-    @State private var admitted = false
+    @State private var sessionStarted = false
     @Environment(\.dynamicTypeSize) private var dynamicType
     @StateObject private var controller: WebRtcController
     @State private var streamStarted: Date?
@@ -29,18 +27,19 @@ struct RemoteControlView: View {
     init(
         device: PairedDevice,
         settings: AppSettingsStore,
-        wakeOnEntry: Bool,
+        checkLock: Bool,
         onExit: @escaping () -> Void
     ) {
         self.device = device
         self.settings = settings
-        self.wakeOnEntry = wakeOnEntry
+        self.checkLock = checkLock
         self.onExit = onExit
         _controller = StateObject(
             wrappedValue: WebRtcController(
                 device: device,
                 initialQuality: settings.defaultQuality,
-                autoCopyClipboard: settings.autoCopyRemoteClipboard
+                autoCopyClipboard: settings.autoCopyRemoteClipboard,
+                adaptive: settings.adaptiveVideo
             )
         )
     }
@@ -50,16 +49,17 @@ struct RemoteControlView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                if admitted {
+                if sessionStarted {
                     SampleBufferVideoView(engine: controller.displayEngine)
                         .ignoresSafeArea()
+                    if controller.state != .streaming {
+                        Color.black.ignoresSafeArea()
+                    }
                     if needsProtection {
                         RemoteProtectionView(controller: controller, end: exitSession)
                     } else {
                         liveControls(geo)
                     }
-                } else if attempted && accessTask == nil {
-                    accessPrompt
                 }
                 if phase != .active {
                     Color.black.ignoresSafeArea()
@@ -76,7 +76,12 @@ struct RemoteControlView: View {
         // Keep the video HUD dark while sheets follow the system appearance.
         .environment(\.colorScheme, .dark)
         .onChange(of: controller.state, initial: true) { _, state in
-            streamStarted = state == .streaming ? Date() : nil
+            if state == .streaming {
+                if streamStarted == nil { streamStarted = Date() }
+            } else {
+                hideControls()
+                if state == .idle { streamStarted = nil }
+            }
         }
         .statusBarHidden(settings.hudStyle == .floatingBall || !showToolbar)
         .onAppear {
@@ -85,12 +90,15 @@ struct RemoteControlView: View {
         .onChange(of: settings.autoCopyRemoteClipboard) { _, newValue in
             controller.autoCopyRemoteClipboard = newValue
         }
+        .onChange(of: settings.adaptiveVideo) { _, enabled in
+            controller.setAdaptive(enabled)
+        }
         .onChange(of: settings.keepScreenAwake) { _, newValue in
             UIApplication.shared.isIdleTimerDisabled = newValue
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
-            stopAccess()
+            stopSession()
         }
         .sheet(isPresented: $showFloatingMenu, onDismiss: finishPanelDismissal) {
             floatingControlSheet
@@ -121,6 +129,7 @@ struct RemoteControlView: View {
                 controller.sendTouch(action: action, pointerId: pid, xNorm: nx, yNorm: ny)
             }
             .ignoresSafeArea()
+            .allowsHitTesting(controller.acceptsInput)
 
             // Connection status overlay when not yet streaming
             if controller.state != .streaming {
@@ -193,44 +202,17 @@ struct RemoteControlView: View {
         }
     }
 
-    // MARK: - Local identity and session lifecycle
+    // MARK: - Session lifecycle
 
     private var needsProtection: Bool {
         controller.state == .streaming && !controller.screen.acceptsInput
     }
 
-    private var accessPrompt: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "lock.shield").font(.largeTitle)
-            Text("验证未完成").font(.headline)
-            Button("使用\(ControlAccess.name)重试", action: beginAccess)
-                .buttonStyle(.borderedProminent)
-            Button("返回", action: exitSession)
-        }
-        .multilineTextAlignment(.center)
-        .padding(28)
-    }
-
-    private func beginAccess() {
-        guard phase == .active, accessTask == nil else { return }
-        attempted = true
+    private func beginSession() {
+        guard phase == .active, !settings.needsProtectionReview else { return }
         if controller.state != .idle { controller.disconnect() }
-        admitted = !settings.requireBiometrics
-        if admitted {
-            controller.connect(checkLock: wakeOnEntry)
-            return
-        }
-        accessTask = Task { @MainActor in
-            let reason = wakeOnEntry
-                ? "已设置每次连接前验证，确认连接并唤醒 \(device.name)"
-                : "验证身份以连接 \(device.name)"
-            let accepted = await ControlAccess.verify(reason: reason)
-            guard !Task.isCancelled else { return }
-            accessTask = nil
-            guard accepted else { return }
-            admitted = true
-            controller.connect(verifiedWake: wakeOnEntry)
-        }
+        sessionStarted = true
+        controller.connect(checkLock: checkLock)
     }
 
     private func hideControls() {
@@ -243,11 +225,8 @@ struct RemoteControlView: View {
         showQualityPicker = false
     }
 
-    private func stopAccess() {
-        accessTask?.cancel()
-        accessTask = nil
-        attempted = false
-        admitted = false
+    private func stopSession() {
+        sessionStarted = false
         hideControls()
         showSettings = false
         controller.setPrivacy(foreground: false, reference: settings.enableFrameReference)
@@ -257,12 +236,12 @@ struct RemoteControlView: View {
     private func sceneChanged(_ current: ScenePhase) {
         controller.setPrivacy(foreground: current == .active, reference: settings.enableFrameReference)
         if current == .active {
-            if !attempted { beginAccess() }
+            if !sessionStarted { beginSession() }
         } else {
             hideControls()
             // The system biometric prompt itself can temporarily make the scene inactive.
-            if current == .background && (settings.requireBiometrics || wakeOnEntry) {
-                stopAccess()
+            if current == .background {
+                stopSession()
             }
         }
     }
@@ -286,7 +265,7 @@ struct RemoteControlView: View {
 
     // Present the next sheet after the previous one has fully dismissed.
     private func finishPanelDismissal() {
-        guard let destination = destinationAfterPanel, !needsProtection, admitted else { return }
+        guard let destination = destinationAfterPanel, !needsProtection, sessionStarted else { return }
         destinationAfterPanel = nil
         switch destination {
         case .typing:
@@ -353,7 +332,7 @@ struct RemoteControlView: View {
         .background(panelCanvas)
         .presentationBackground(panelCanvas)
         .presentationCornerRadius(32)
-        .presentationDetents([.height(536), .large])
+        .presentationDetents([.height(568), .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -369,11 +348,23 @@ struct RemoteControlView: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Spacer(minLength: 2)
+                if connected {
+                    Text(telemetry.route.rawValue)
+                        .foregroundStyle(signalColor)
+                        .font(.caption.weight(.semibold))
+                }
                 if connected && telemetry.battery >= 0 {
                     batteryIndicator(level: telemetry.battery, charging: telemetry.charging)
                 }
             }
             if connected {
+                HStack {
+                    Text(controller.selectedQuality.label)
+                    Spacer()
+                    Text(settings.adaptiveVideo ? "自动调整" : "固定画质")
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
                 Divider()
                 HStack(spacing: 6) {
                     if let streamStarted {
@@ -546,7 +537,7 @@ struct RemoteControlView: View {
     }
 
     private func exitSession() {
-        stopAccess()
+        stopSession()
         onExit()
     }
 
@@ -575,7 +566,7 @@ struct RemoteControlView: View {
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                 Button("重新连接") {
-                    beginAccess()
+                    beginSession()
                 }
                 .buttonStyle(.borderedProminent)
             case .idle, .streaming:

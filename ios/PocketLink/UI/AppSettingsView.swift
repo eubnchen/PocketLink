@@ -7,15 +7,18 @@ struct AppSettingsView: View {
 
     @State private var verificationTask: Task<Void, Never>?
     @State private var validationFailed = false
+    @State private var protectionUpdated = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
+                    accessSettings
                     section("视频与清晰度", symbol: "rectangle.inset.filled") {
                         Text("默认画面质量").font(.headline)
                         qualityOptions
-                        hint("进入远控后也可随时在快捷菜单中动态切换画质，无需重新配对。")
+                        Toggle("弱网时自动调整画质", isOn: $settings.adaptiveVideo)
+                        hint("网络持续拥堵时暂时降低画质，稳定后逐档恢复。你选择的画质是上限，可在远控快捷菜单中调整。")
                     }
                     section("操控与交互", symbol: "hand.tap") {
                         Text("远控操控栏风格").font(.headline)
@@ -44,7 +47,6 @@ struct AppSettingsView: View {
                         Toggle("远控期间保持 iPhone 常亮", isOn: $settings.keepScreenAwake)
                         Toggle("按键触感震动反馈", isOn: $settings.hapticFeedbackEnabled)
                     }
-                    accessSettings
                     section("连接与安全特性", symbol: "checkmark.shield") {
                         Label("不占用 iOS 系统 VPN，可与代理工具长期共存", systemImage: "network")
                         Label("同 Wi-Fi 自动局域网 P2P 直连，跨网回落 Cloudflare TURN", systemImage: "bolt.horizontal.circle")
@@ -98,46 +100,47 @@ struct AppSettingsView: View {
 
     private var accessSettings: some View {
         section("远控与隐私", symbol: "lock.shield") {
-            Picker("\(ControlAccess.name)验证时机", selection: Binding(
-                get: { settings.biometricMode },
-                set: requestBiometricChange
-            )) {
-                ForEach(BiometricMode.allCases, id: \.self) { mode in
-                    Text(mode.rawValue).tag(mode)
+            if settings.needsProtectionReview {
+                Label("旧版连接保护已开启", systemImage: "lock.fill").font(.headline)
+                hint("切换后，已配对的安卓手机解锁时可直接连接。请先用\(ControlAccess.name)确认这次设置变更。取消会保留原保护，不会发起连接。")
+                Button("改为仅锁屏时验证", action: switchToLockCheck)
+                    .buttonStyle(.borderedProminent)
+                    .tint(DashboardInk.ink)
+                    .disabled(verificationTask != nil)
+                if verificationTask != nil {
+                    ProgressView("正在确认设置…").font(.caption)
+                } else if validationFailed {
+                    Label("未完成验证，已保留原保护。", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            } else {
+                if protectionUpdated {
+                    Label("已更新。点「完成」后，轻点设备即可连接。", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline)
+                }
+                Toggle("仅在安卓锁屏时使用\(ControlAccess.name)", isOn: $settings.checkAndroidLock)
+                if settings.checkAndroidLock {
+                    hint("已解锁的手机可直接连接。安卓连续两次确认锁屏后，才会请求验证。自动重连不会重复验证。")
+                } else {
+                    hint("连接后不自动验证。需要时可在设备菜单中选择「锁屏时验证并唤醒」。")
                 }
             }
-            .pickerStyle(.menu)
-            .disabled(verificationTask != nil)
-            if verificationTask != nil {
-                ProgressView("正在确认设置…").font(.caption)
-            } else if validationFailed {
-                Label("未完成验证，原设置保持不变。", systemImage: "info.circle")
-                    .font(.caption).foregroundStyle(.orange)
-            }
-            switch settings.biometricMode {
-            case .whenLocked:
-                hint("连接后，只有安卓明确要求密码或指纹时才弹出本机验证。安卓已解锁时直接进入远控。")
-            case .always:
-                hint("每次连接前先验证 iPhone 身份。想在看到安卓锁屏后再验证，请选择「仅安卓要求解锁时」。")
-                Toggle("验证后自动唤醒锁屏", isOn: $settings.wakeAfterBiometrics)
-            case .manual:
-                hint("连接时不自动验证或唤醒。需要时可在设备菜单中选择「锁屏时验证并唤醒」。")
-            }
-            hint("面容或指纹验证只授权本次远控唤醒，不会代填安卓 PIN。若安卓仍要求验证，请在手机上完成。")
+            hint("本机验证可授权唤醒、申请收起锁屏。安卓仍要求 PIN 时，请在安卓手机上解锁。")
             Divider().overlay(Color.black.opacity(0.11))
             Toggle("黑屏前画面参考", isOn: $settings.enableFrameReference)
             hint("检测到黑屏就会暂停远程输入。开启此选项后，才会在内存中暂留黑屏前的只读缩略图，最多保留 30 秒。")
         }
     }
 
-    private func requestBiometricChange(_ mode: BiometricMode) {
-        guard verificationTask == nil, mode != settings.biometricMode else { return }
+    private func switchToLockCheck() {
+        guard verificationTask == nil, settings.needsProtectionReview else { return }
         validationFailed = false
         verificationTask = Task { @MainActor in
-            let success = await settings.setBiometricMode(mode)
+            let success = await settings.switchToLockCheck()
             guard !Task.isCancelled else { return }
             verificationTask = nil
             validationFailed = !success
+            protectionUpdated = success
         }
     }
 
