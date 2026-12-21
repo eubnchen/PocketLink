@@ -436,12 +436,14 @@ private fun Standby(
     } else 0L
     val status = when {
         live -> "Live · ${duration(uptime)}"
+        state.videoStage != null -> "iPhone · 连接状态"
         online -> "已在线 · 低功耗待机"
         running -> state.signalingStatus
         else -> "待机未开启"
     }
     val title = when {
-        live -> "iPhone 正在控制中"
+        live -> "正在向 iPhone 传送画面"
+        state.videoStage != null -> state.videoStage.label
         online && !ready -> "已在线，待激活"
         online -> "已就绪，等待连接"
         running -> "正在连接信令服务"
@@ -489,7 +491,7 @@ private fun Standby(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                when { live -> "停止控制"; running -> "停止待机"; else -> "开启远控待机" },
+                when { state.videoStage != null -> "停止控制"; running -> "停止待机"; else -> "开启远控待机" },
                 color = if (running || live) Color.White else Color(0xFF133923),
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp
             )
@@ -510,7 +512,8 @@ private fun PairDevice(modifier: Modifier, name: String, state: HostServiceState
         Text(name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink, lineHeight = 21.sp)
         InfoText(
             when {
-                state.streamingActive -> "iPhone 正在远控中"
+                state.streamingActive -> "正在向 iPhone 传送画面"
+                state.videoStage != null -> state.videoStage.label
                 state.clientOnline -> "iPhone 已在线 · 点此查看二维码"
                 else -> "点此展示面对面扫码二维码"
             },

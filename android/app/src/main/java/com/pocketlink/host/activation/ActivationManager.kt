@@ -52,9 +52,12 @@ class ActivationManager(private val context: Context) {
         }
     }
 
-    suspend fun startScrcpy(config: ScrcpyVideoConfig): ScrcpySessionHandle {
+    suspend fun startScrcpy(
+        config: ScrcpyVideoConfig, onBackend: (String) -> Unit
+    ): ScrcpySessionHandle {
         val backend = resolveReadyBackend()
             ?: throw IllegalStateException("未激活：请先在首页通过 Shizuku 或无线调试 6 位配对码完成激活")
+        onBackend(backend.backendId)
         return backend.startScrcpy(config)
     }
 

@@ -27,6 +27,7 @@ import com.pocketlink.host.rtc.HostConnection
 import com.pocketlink.host.rtc.SessionLiveStats
 import com.pocketlink.host.rtc.SignalingCallbacks
 import com.pocketlink.host.rtc.SignalingClient
+import com.pocketlink.host.rtc.VideoStage
 import com.pocketlink.host.rtc.WebRtcHostSession
 import com.pocketlink.host.scrcpy.ScrcpyVideoConfig
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +50,7 @@ data class HostServiceState(
     val signalingStatus: String = "未启动",
     val clientOnline: Boolean = false,
     val streamingActive: Boolean = false,
+    val videoStage: VideoStage? = null,
     val streamingStartedAtMs: Long = 0L,
     val liveStats: SessionLiveStats = SessionLiveStats()
 )
@@ -261,10 +263,26 @@ class PocketLinkHostService : Service() {
                             if (sessions.owns(ticket)) sig.sendEncryptedSignal(sessionId, payload)
                         }
                     },
+                    onVideoStage = { stage ->
+                        scope.launch progress@{
+                            if (!sessions.owns(ticket)) return@progress
+                            val sending = stage == VideoStage.SENDING
+                            HostServiceController.update {
+                                it.copy(
+                                    streamingActive = sending,
+                                    videoStage = stage,
+                                    streamingStartedAtMs = if (sending && it.streamingStartedAtMs == 0L)
+                                        System.currentTimeMillis() else it.streamingStartedAtMs,
+                                    liveStats = SessionLiveStats()
+                                )
+                            }
+                            updateNotification(stage.label)
+                        }
+                    },
                     onStatsUpdate = { stats ->
                         scope.launch {
-                            if (sessions.owns(ticket)) {
-                                HostServiceController.update { it.copy(streamingActive = true, liveStats = stats) }
+                            if (sessions.owns(ticket) && HostServiceController.state.value.streamingActive) {
+                                HostServiceController.update { it.copy(liveStats = stats) }
                                 updateNotification("远控中 ${stats.width}×${stats.height} · ${stats.fps}fps · ${stats.kbps}kbps")
                             }
                         }
@@ -281,7 +299,7 @@ class PocketLinkHostService : Service() {
                 activeSession = session
                 starting = null
                 HostServiceController.update {
-                    it.copy(streamingActive = true, streamingStartedAtMs = System.currentTimeMillis())
+                    it.copy(streamingActive = false, videoStage = VideoStage.CONNECTING)
                 }
                 updateNotification("正在与 iPhone 建立连接…")
                 sig.sendSessionReady(sessionId)
@@ -306,7 +324,7 @@ class PocketLinkHostService : Service() {
         previous?.close(reason)
         releaseSessionWakeLock()
         HostServiceController.update {
-            it.copy(streamingActive = false, streamingStartedAtMs = 0L, liveStats = SessionLiveStats())
+            it.copy(streamingActive = false, videoStage = null, streamingStartedAtMs = 0L, liveStats = SessionLiveStats())
         }
         updateNotification(HostServiceController.state.value.signalingStatus)
     }

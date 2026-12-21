@@ -67,10 +67,78 @@ struct SessionRecoveryTests {
                 health.replied(at: Double(time))
                 let action = health.tick(at: Double(time), awaitingVideo: true, mayReduce: adaptive)
                 if action != .none { actions.append(action); times.append(time) }
-                if action == .retry { break }
+                if action == .pictureUnavailable { break }
             }
-            #expect(times == (adaptive ? [3, 8, 23] : [3, 16]))
-            #expect(actions == (adaptive ? [.requestPicture, .reduceQuality, .retry] : [.requestPicture, .retry]))
+            #expect(times == [3, 8, 11, 23])
+            let repair: SessionHealth.Action = adaptive ? .reduceQuality : .restartPicture
+            #expect(actions == [.requestPicture, repair, .requestPicture, .pictureUnavailable])
+        }
+    }
+
+    @Test func aSlowHostIsNotCancelledDuringServerSetup() {
+        var health = SessionHealth()
+        health.authenticated(at: 0)
+        var times: [Int] = []
+        for i in 0...180 {
+            let t = Double(i)
+            health.replied(at: t)
+            let result = health.tick(at: t, awaitingVideo: true, mayReduce: true, startingEncoder: true)
+            if result != .none { times.append(i) }
+            #expect(result != .retry)
+        }
+        #expect(times == [32, 64])
+        let lostControl = health.tick(at: 192, awaitingVideo: true, mayReduce: true, startingEncoder: true)
+        #expect(lostControl == .retry)
+    }
+
+    @Test func explicitHostFailuresAndTimeoutsShareOneRepairBudget() {
+        var health = SessionHealth()
+        health.authenticated(at: 0)
+        let first = health.videoStopped(at: 1, mayReduce: false)
+        let repeated = health.videoStopped(at: 2, mayReduce: true)
+        let third = health.videoStopped(at: 3, mayReduce: true)
+        #expect(first == .restartPicture && repeated == .pictureUnavailable && third == .none)
+        health.resetPicture()
+        let next = health.videoStopped(at: 5, mayReduce: true)
+        #expect(next == .reduceQuality)
+        health.interrupt(at: 6)
+        let interrupted = health.videoStopped(at: 7, mayReduce: true)
+        #expect(interrupted == .none)
+    }
+
+    @Test func lateEncoderReadyAllowsTimeForFirstFrameButCannotExtendIndefinitely() {
+        var health = SessionHealth()
+        health.authenticated(at: 0)
+        var times: [Int] = []
+        for i in 0...22 {
+            let t = Double(i)
+            health.replied(at: t)
+            let action = health.tick(at: t, awaitingVideo: true, mayReduce: false,
+                                     startingEncoder: i < 14 || i.isMultiple(of: 2) && i > 14)
+            if action != .none { times.append(i) }
+        }
+        #expect(times == [17, 22])
+    }
+
+    @Test func oneFrameThenAnotherEndDoesNotCreateARestartLoop() {
+        var health = SessionHealth()
+        health.authenticated(at: 0)
+        let first = health.videoStopped(at: 1, mayReduce: true)
+        health.pictureReceived(at: 2)
+        let repeated = health.videoStopped(at: 2.1, mayReduce: true)
+        #expect(first == .reduceQuality && repeated == .pictureUnavailable)
+        health.resetPicture()
+        let later = health.videoStopped(at: 10, mayReduce: true)
+        #expect(later == .reduceQuality)
+    }
+
+    @Test func onlyKnownStartupStagesExtendTheVideoDeadline() {
+        #expect(PictureStage(rawValue: "unknown") == nil)
+        for stage in [PictureStage.preparing, .wireless, .shizuku, .encoder] {
+            #expect(stage.isStarting && !stage.failure.isEmpty)
+        }
+        for stage in [PictureStage.waiting, .sending, .decoding] {
+            #expect(!stage.isStarting && !stage.status.isEmpty)
         }
     }
 

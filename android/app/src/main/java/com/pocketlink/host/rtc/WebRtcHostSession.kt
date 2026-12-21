@@ -35,6 +35,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.DataChannel
@@ -71,6 +73,7 @@ class WebRtcHostSession(
     private val initialVideoConfig: ScrcpyVideoConfig,
     private val notificationSyncEnabled: Boolean,
     private val sendSignal: (JSONObject) -> Unit,
+    private val onVideoStage: (VideoStage) -> Unit,
     private val onStatsUpdate: (SessionLiveStats) -> Unit,
     private val onSessionClosed: (String) -> Unit
 ) {
@@ -122,6 +125,7 @@ class WebRtcHostSession(
     @Volatile
     private var streamJob: Job? = null
     private val streamLock = Any()
+    private val videoStart = VideoStartGate()
     private val remoteCandidates = EarlyCandidates<IceCandidate>()
     @Volatile private var lastControlAt = 0L
     @Volatile private var interrupted = false
@@ -286,8 +290,8 @@ class WebRtcHostSession(
             override fun onBufferedAmountChange(previousAmount: Long) = Unit
             override fun onStateChange() {
                 Log.i(TAG, "video DC state=${dc.state()}")
-                if (dc.state() == DataChannel.State.OPEN && dcAuthenticated.get()) {
-                    ensureScrcpyStarted()
+                if (dc.state() == DataChannel.State.OPEN) {
+                    if (videoStart.videoOpened()) ensureScrcpyStarted()
                 } else if (dc.state() == DataChannel.State.CLOSED) {
                     close("video_channel_closed")
                 }
@@ -295,7 +299,7 @@ class WebRtcHostSession(
             override fun onMessage(buffer: DataChannel.Buffer) = Unit
         })
         // Fast peers may be OPEN before the observer was installed.
-        ensureScrcpyStarted()
+        if (dc.state() == DataChannel.State.OPEN && videoStart.videoOpened()) ensureScrcpyStarted()
     }
 
     private fun challengeIfOpen(dc: DataChannel) {
@@ -412,9 +416,12 @@ class WebRtcHostSession(
                     }
                 }
                 val serverMac = PairCrypto.computeDcAuthMac(keys.dcAuthKey, clientNonce, hostAuthNonce)
+                val waitForReceiver = obj.optBoolean("videoReady", false)
+                val startNow = videoStart.authenticated(waitForReceiver)
                 sendControlJson(
                     JSONObject()
                         .put("t", "auth_ok")
+                        .put("videoReady", waitForReceiver)
                         .put("screenOn", powerManager.isInteractive)
                         .put("lockState", ScreenGuard.state(context).wire)
                         .put("mac", serverMac)
@@ -427,7 +434,7 @@ class WebRtcHostSession(
                     NotificationRingBuffer.snapshot().forEach { arr.put(it.toJson()) }
                     sendControlJson(JSONObject().put("t", "notif_history").put("items", arr))
                 }
-                ensureScrcpyStarted()
+                if (startNow) ensureScrcpyStarted()
             } else {
                 close("dc_auth_failed")
             }
@@ -519,21 +526,28 @@ class WebRtcHostSession(
                 if (writer == null) return
                 runCatching { writer.rotateDevice() }
             }
+            "video_ready" -> if (videoStart.receiverReady()) ensureScrcpyStarted()
             "reset_video" -> {
                 if (writer == null) return
-                runCatching { writer.resetVideo() }
+                // A blocked debug pipe must not stall control-channel heartbeats.
+                scope.launch {
+                    if (writer === controlWriter && authenticated) runCatching {
+                        withTimeout(2_000L) { runInterruptible { writer.resetVideo() } }
+                    }
+                }
             }
             "video_config" -> {
+                if (!videoStart.started || videoChannel?.state() != DataChannel.State.OPEN) return
                 val updated = ScrcpyVideoConfig(
                     maxSize = obj.optInt("maxSize", currentVideoConfig.maxSize),
                     bitrate = obj.optInt("bitrate", currentVideoConfig.bitrate),
                     maxFps = obj.optInt("maxFps", currentVideoConfig.maxFps)
                 )
-                if (updated != currentVideoConfig || scrcpyHandle == null) {
+                if (updated != currentVideoConfig || streamJob == null || obj.optBoolean("restart", false)) {
                     currentVideoConfig = updated
                     restartScrcpyWithConfig(updated)
                 } else {
-                    runCatching { writer?.resetVideo() }
+                    scope.launch { if (writer === controlWriter) runCatching { writer?.resetVideo() } }
                 }
             }
             "clip_set" -> {
@@ -635,21 +649,50 @@ class WebRtcHostSession(
         }
     }
 
+    private fun reportVideo(stage: VideoStage) {
+        if (!authenticated) return
+        onVideoStage(stage)
+        sendControlJson(JSONObject().put("t", "video_stage").put("stage", stage.wire))
+    }
+
     private suspend fun runStream(config: ScrcpyVideoConfig) {
         val owner = kotlinx.coroutines.currentCoroutineContext()[Job] ?: return
         fun current() = owner.isActive && authenticated && streamJob === owner
         var stream: ScrcpySessionHandle? = null
+        var startupTimer: Job? = null
+        var stage = VideoStage.PREPARING
+        fun report(next: VideoStage) {
+            if (!current()) return
+            stage = next
+            reportVideo(next)
+        }
         try {
             if (!current()) return
-            val handle = activationManager.startScrcpy(config)
-            stream = handle
+            report(VideoStage.PREPARING)
+            // Assign inside the timeout so even a cancellation at the return
+            // boundary still leaves the handle owned by our finally block.
+            withTimeout(22_000L) {
+                stream = activationManager.startScrcpy(config) { backend ->
+                    report(if (backend == "wireless_adb") VideoStage.WIRELESS else VideoStage.BRIDGE)
+                }
+            }
+            val handle = checkNotNull(stream)
             synchronized(streamLock) {
                 if (!current()) return
                 scrcpyHandle = handle
                 controlWriter = ScrcpyControlWriter(handle.controlOutput)
             }
+            report(VideoStage.ENCODER)
+            val pending = AtomicBoolean(true)
+            startupTimer = scope.launch {
+                delay(8_000L)
+                // A sleeping screen can legitimately produce no packets.
+                if (current() && powerManager.isInteractive && pending.compareAndSet(true, false)) {
+                    runCatching { handle.close() }
+                }
+            }
             val video = ScrcpyVideoReader(handle.videoInput)
-            video.readHandshake()
+            runInterruptible { video.readHandshake() }
             if (!current()) return
             val clipJob = scope.launch {
                 val messages = ScrcpyDeviceMessageReader(handle.controlInput)
@@ -661,22 +704,32 @@ class WebRtcHostSession(
                 }
             }
             try {
-                pumpVideoLoop(video, ::current)
+                pumpVideoLoop(video, ::current) {
+                    if (pending.compareAndSet(true, false)) {
+                        startupTimer.cancel()
+                        report(VideoStage.SENDING)
+                    }
+                }
             } finally {
                 clipJob.cancel()
             }
-            if (current()) sendControlJson(JSONObject().put("t", "video_ended"))
+            if (current()) {
+                onVideoStage(VideoStage.FAILED)
+                sendControlJson(JSONObject().put("t", "video_ended").put("stage", stage.wire))
+            }
         } catch (e: Exception) {
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
             if (current()) {
                 val activation = listOf("未激活", "无线调试未连接", "Shizuku 未运行").any {
                     e.message?.startsWith(it) == true
                 }
-                sendControlJson(JSONObject().put("t", "host_error")
+                onVideoStage(VideoStage.FAILED)
+                sendControlJson(JSONObject().put("t", "host_error").put("stage", stage.wire)
                     .put("code", if (activation) "activation_required" else "video_start_failed")
                     .put("message", if (activation) "请先在安卓端完成远控授权" else "安卓暂时无法启动画面"))
             }
         } finally {
+            startupTimer?.cancel()
             synchronized(streamLock) {
                 if (streamJob === owner) {
                     streamJob = null
@@ -689,7 +742,8 @@ class WebRtcHostSession(
         }
     }
 
-    private fun pumpVideoLoop(reader: ScrcpyVideoReader, current: () -> Boolean) {
+    private fun pumpVideoLoop(reader: ScrcpyVideoReader, current: () -> Boolean, firstFrame: () -> Unit) {
+        var sentPicture = false
         var droppingUntilKeyframe = false
         var lastResetRequestMs = 0L
         var windowStartMs = System.currentTimeMillis()
@@ -720,7 +774,9 @@ class WebRtcHostSession(
 
                     if (packet.isConfig) {
                         lastConfigFrame = packet.data
-                        sendVideoFrame(dc, packet.ptsUs, isConfig = true, isKeyFrame = false, data = packet.data)
+                        if (!sendVideoFrame(dc, packet.ptsUs, isConfig = true, isKeyFrame = false, data = packet.data)) {
+                            droppingUntilKeyframe = true
+                        }
                         continue
                     }
 
@@ -736,9 +792,8 @@ class WebRtcHostSession(
                             val now = System.currentTimeMillis()
                             if (packet.isKeyFrame) {
                                 // Resend cached SPS/PPS before keyframe for guaranteed decoder sync
-                                lastConfigFrame?.let { cfg ->
-                                    sendVideoFrame(dc, 0L, isConfig = true, isKeyFrame = false, data = cfg)
-                                }
+                                val config = lastConfigFrame
+                                if (config != null && !sendVideoFrame(dc, 0L, true, false, config)) continue
                                 droppingUntilKeyframe = false
                             } else {
                                 if (now - lastResetRequestMs > 1500L) {
@@ -754,7 +809,8 @@ class WebRtcHostSession(
                         }
                     }
 
-                    sendVideoFrame(
+                    if (!sentPicture && !packet.isKeyFrame) continue
+                    val sent = sendVideoFrame(
                         dc = dc,
                         ptsUs = packet.ptsUs,
                         isConfig = false,
@@ -762,6 +818,16 @@ class WebRtcHostSession(
                         data = packet.data
                     )
 
+                    if (!sent) {
+                        droppedCounter.incrementAndGet()
+                        droppingUntilKeyframe = true
+                        continue
+                    }
+                    if (!current()) break
+                    if (!sentPicture) {
+                        sentPicture = true
+                        firstFrame()
+                    }
                     if (dcAuthenticated.get() && !closed.get()) {
                         if (usageStarted.compareAndSet(false, true)) {
                             HostDashboard.started(usageToken)
@@ -805,7 +871,7 @@ class WebRtcHostSession(
         isConfig: Boolean,
         isKeyFrame: Boolean,
         data: ByteArray
-    ) {
+    ): Boolean {
         val frameId = frameCounter.incrementAndGet()
         val ptsMs = ((ptsUs / 1000L) and 0xFFFF_FFFFL).toInt()
         val chunks = VideoPacketCodec.chunkFrame(
@@ -818,8 +884,9 @@ class WebRtcHostSession(
             payload = data
         )
         for (chunk in chunks) {
-            dc.send(DataChannel.Buffer(ByteBuffer.wrap(chunk), true))
+            if (!dc.send(DataChannel.Buffer(ByteBuffer.wrap(chunk), true))) return false
         }
+        return true
     }
 
     private fun sendControlJson(obj: JSONObject) {

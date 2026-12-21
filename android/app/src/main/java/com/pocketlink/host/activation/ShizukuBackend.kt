@@ -119,8 +119,9 @@ class ShizukuBackend(private val context: Context) : ActivationBackend {
             val tokenHex = PairCrypto.randomHex(32)
 
             val serverSocket = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
-            serverSocket.soTimeout = 10_000
+            serverSocket.soTimeout = 5_000
             val port = serverSocket.localPort
+            val pendingSockets = mutableListOf<Socket>()
 
             try {
                 val started = shell.startScrcpySession(
@@ -140,9 +141,11 @@ class ShizukuBackend(private val context: Context) : ActivationBackend {
                 var videoSock: Socket? = null
                 var controlSock: Socket? = null
                 repeat(2) {
-                    val accepted = serverSocket.accept()
+                    val accepted = serverSocket.accept().also { pendingSockets.add(it) }
+                    accepted.soTimeout = 3_000
                     accepted.tcpNoDelay = true
                     val line = readHeaderLine(accepted)
+                    accepted.soTimeout = 0 // Static screens can be idle indefinitely.
                     when (line) {
                         "$tokenHex:V" -> videoSock = accepted
                         "$tokenHex:C" -> controlSock = accepted
@@ -170,6 +173,7 @@ class ShizukuBackend(private val context: Context) : ActivationBackend {
                     }
                 )
             } catch (e: Exception) {
+                pendingSockets.forEach { runCatching { it.close() } }
                 runCatching { serverSocket.close() }
                 runCatching { shell.stopScrcpySession() }
                 throw e

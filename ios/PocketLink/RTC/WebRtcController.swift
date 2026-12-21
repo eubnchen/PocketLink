@@ -26,6 +26,7 @@ private final class AuthenticatedVideoFeed: @unchecked Sendable {
     weak var channel: RTCDataChannel?
     var monitor: RemoteFrameMonitor?
     var assembler = H264StreamReassembler()
+    var awaitingFrame = true
 }
 
 struct ReadOnlyPicture {
@@ -79,6 +80,10 @@ final class WebRtcController: NSObject, ObservableObject {
     private var controlChannel: RTCDataChannel?
 
     @Published private(set) var screen = RemoteScreenStatus()
+    @Published private(set) var pictureStage = PictureStage.waiting
+    @Published private(set) var pictureIssue: String?
+    @Published private(set) var repairingPicture = false
+    private var coordinatedVideo = false
     @Published private(set) var reference: ReadOnlyPicture?
     @Published private(set) var dismissRequest: String?
     @Published private(set) var lockNotice: String?
@@ -215,6 +220,10 @@ final class WebRtcController: NSObject, ObservableObject {
         signalOnline = false
         negotiating = false
         health = SessionHealth()
+        pictureStage = .waiting
+        pictureIssue = nil
+        repairingPicture = false
+        coordinatedVideo = false
         recoveryProbe = nil
         heartbeats.removeAll()
         candidates = EarlyCandidates()
@@ -284,10 +293,26 @@ final class WebRtcController: NSObject, ObservableObject {
         let waiting = dcAuthenticated && screen.waitingForPicture && screen.screenOn == true &&
             screen.lock != nil && screen.lock != .unknown && !screen.black && !lastPictureWasProtected &&
             lockApproval.phase != .verifying
-        switch health.tick(at: uptime, awaitingVideo: waiting, mayReduce: adaptive && quality.level > 0) {
+        let action = health.tick(at: uptime, awaitingVideo: waiting, mayReduce: adaptive && quality.level > 0,
+                                 startingEncoder: pictureStage.isStarting)
+        handleHealth(action)
+    }
+
+    private func handleHealth(_ action: SessionHealth.Action) {
+        switch action {
         case .none: break
-        case .requestPicture: requestVideoReset()
-        case .reduceQuality: lowerForStartup()
+        case .requestPicture:
+            if coordinatedVideo && pictureStage == .waiting {
+                sendControlJson(["t": "video_ready"])
+            }
+            requestVideoReset()
+        case .reduceQuality, .restartPicture:
+            let level = action == .reduceQuality ? quality.lowerForStartup(at: uptime) ?? quality.level : quality.level
+            repairingPicture = true
+            changeVideo(to: level, message: "正在恢复画面", restart: true)
+        case .pictureUnavailable:
+            repairingPicture = false
+            pictureIssue = pictureStage.failure
         case .retry: recover("连接响应超时")
         }
     }
@@ -324,6 +349,9 @@ final class WebRtcController: NSObject, ObservableObject {
               packet["t"] as? String == "pong", foreground else { return }
         recoveryProbe = nil
         health.authenticated(at: uptime)
+        pictureIssue = nil
+        pictureStage = .waiting
+        repairingPicture = false
         let on = packet["screenOn"] as? Bool
         if let on { telemetry.screenOn = on }
         screen = RemoteScreenStatus()
@@ -374,6 +402,7 @@ final class WebRtcController: NSObject, ObservableObject {
         cancelTouches()
         screen.awaitPicture()
         videoQueue.async { [weak self, feed] in
+            feed.awaitingFrame = true
             feed.monitor?.reset()
             feed.monitor = nil
             guard enabled else { return }
@@ -395,18 +424,25 @@ final class WebRtcController: NSObject, ObservableObject {
         }
     }
 
+    private func receivedPicture() {
+        health.pictureReceived(at: uptime)
+        if pictureIssue != nil { pictureIssue = nil }
+        if repairingPicture { repairingPicture = false }
+        if pictureStage != .waiting { pictureStage = .waiting }
+    }
+
     private func receivePicture(_ event: RemoteFrameMonitor.Window.Change) {
         switch event {
         case .black(let sample):
             lastPictureWasProtected = true
-            health.resetPicture()
+            receivedPicture()
             if screen.screenOn != false { beforePrompt.cancel() }
             cancelTouches()
             screen.decodedPicture(black: true)
             reference = wantsReference ? sample.map { ReadOnlyPicture(image: $0.thumbnail, date: $0.date) } : nil
         case .live:
             lastPictureWasProtected = false
-            health.resetPicture()
+            receivedPicture()
             reference = nil
             screen.decodedPicture(black: false)
             finishTrustedSwipeIfReady()
@@ -434,6 +470,10 @@ final class WebRtcController: NSObject, ObservableObject {
             dismissRequest = nil
         }
         if refresh {
+            health.resetPicture()
+            pictureStage = .waiting
+            pictureIssue = nil
+            repairingPicture = false
             configureMonitor()
             displayEngine.flushAndAwaitKeyframe()
             requestVideoReset()
@@ -707,6 +747,13 @@ final class WebRtcController: NSObject, ObservableObject {
 
     func refreshVideo() {
         guard dcAuthenticated, foreground, state == .streaming else { return }
+        if pictureIssue != nil && screen.screenOn == true {
+            health.resetPicture()
+            pictureIssue = nil
+            repairingPicture = true
+            changeVideo(to: quality.level, message: "正在重新启动画面", restart: true)
+            return
+        }
         configureMonitor()
         displayEngine.flushAndAwaitKeyframe()
         requestVideoReset()
@@ -731,22 +778,17 @@ final class WebRtcController: NSObject, ObservableObject {
         }
     }
 
-    private func lowerForStartup() {
-        guard adaptive, screen.lock != nil, screen.lock != .unknown, !screen.black,
-              !lastPictureWasProtected, screen.screenOn == true,
-              let level = quality.lowerForStartup(at: uptime) else { return }
-        changeVideo(to: level, message: "画面启动较慢，先切换到")
-    }
-
-    private func changeVideo(to level: Int, message: String) {
+    private func changeVideo(to level: Int, message: String, restart: Bool = false) {
         guard state == .streaming, dcAuthenticated, foreground,
               VideoQualityPreset.presets.indices.contains(level) else { return }
         let preset = VideoQualityPreset.presets[level]
         configureMonitor()
         displayEngine.flushAndAwaitKeyframe()
         selectedQuality = preset
+        pictureStage = .waiting
         sendControlJson([
             "t": "video_config",
+            "restart": restart,
             "maxSize": preset.maxSize,
             "bitrate": preset.bitrate,
             "maxFps": preset.maxFps
@@ -926,6 +968,7 @@ final class WebRtcController: NSObject, ObservableObject {
             )
             sendControlJson([
                 "t": "auth_response",
+                "videoReady": true,
                 "nonce": clientNonce,
                 "mac": mac
             ])
@@ -944,6 +987,7 @@ final class WebRtcController: NSObject, ObservableObject {
             }
             guard !dcAuthenticated, !pendingClientNonce.isEmpty else { return }
             dcAuthenticated = true
+            coordinatedVideo = obj["videoReady"] as? Bool == true
             health.authenticated(at: uptime)
             updateLock(obj["lockState"] as? String, screenOn: obj["screenOn"] as? Bool)
             videoQueue.async { [feed, videoChannel] in feed.channel = videoChannel }
@@ -954,9 +998,28 @@ final class WebRtcController: NSObject, ObservableObject {
             }
             state = .streaming
             if let on = obj["screenOn"] as? Bool { telemetry.screenOn = on }
-            requestVideoReset()
+            if coordinatedVideo {
+                // Queue the channel and decoder first. Callbacks on the video
+                // channel can race ahead of auth_ok on the control channel.
+                let id = sessionId
+                videoQueue.async { [weak self] in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.sessionId == id, self.dcAuthenticated else { return }
+                        self.sendControlJson(["t": "video_ready"])
+                    }
+                }
+            } else {
+                requestVideoReset()
+            }
             requestDashboard()
             startTelemetryPing()
+
+        case "video_stage":
+            guard coordinatedVideo, screen.waitingForPicture, pictureIssue == nil,
+                  let identifier = obj["stage"] as? String,
+                  let stage = PictureStage(rawValue: identifier),
+                  stage != .decoding, stage != .waiting else { return }
+            if stage != .sending || pictureStage != .decoding { pictureStage = stage }
 
         case "dashboard":
             guard dcAuthenticated else { return }
@@ -1034,12 +1097,23 @@ final class WebRtcController: NSObject, ObservableObject {
         case "host_error", "video_ended":
             let code = obj["code"] as? String
             if code == "video_start_failed" || type == "video_ended" {
-                if adaptive, quality.level > 0, foreground, screen.lock != nil, screen.lock != .unknown,
-                   !screen.black, !lastPictureWasProtected, screen.screenOn == true {
-                    lowerForStartup()
-                } else {
-                    recover("安卓画面中断")
+                // Never leave input enabled against the last displayed frame.
+                if screen.black || lastPictureWasProtected {
+                    // Keep the protected view. A manual refresh may restart video
+                    // but never permits input without new, visible decoded frames.
+                    cancelTouches()
+                    pictureIssue = "受保护画面已中断"
+                    return
                 }
+                configureMonitor()
+                displayEngine.flushAndAwaitKeyframe()
+                guard foreground, screen.lock != nil, screen.lock != .unknown,
+                      screen.screenOn == true, lockApproval.phase != .verifying else { return }
+                if let raw = obj["stage"] as? String, let stage = PictureStage(rawValue: raw) {
+                    pictureStage = stage
+                }
+                let action = health.videoStopped(at: uptime, mayReduce: adaptive && quality.level > 0)
+                handleHealth(action)
             } else {
                 stopWithError((obj["message"] as? String) ?? "请检查安卓端远控授权", notify: true)
             }
@@ -1206,6 +1280,14 @@ extension WebRtcController: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
             videoQueue.async { [weak self] in
                 guard let self, self.feed.channel === dataChannel,
                       let frame = self.feed.assembler.ingestChunk(rawData) else { return }
+                if self.feed.awaitingFrame, self.feed.monitor != nil, !frame.isConfig {
+                    self.feed.awaitingFrame = false
+                    Task { @MainActor in
+                        guard self.videoChannel === dataChannel, self.dcAuthenticated,
+                              self.screen.waitingForPicture, self.pictureIssue == nil else { return }
+                        self.pictureStage = .decoding
+                    }
+                }
                 self.feed.monitor?.ingest(frame, sps: self.feed.assembler.latestSps,
                                           pps: self.feed.assembler.latestPps)
                 self.displayEngine.enqueue(frame: frame)

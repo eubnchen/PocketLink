@@ -39,18 +39,28 @@ struct RemoteProtectionView: View {
         .onDisappear { requesting?.cancel() }
     }
 
+    private var waitingForVideo: Bool {
+        controller.screen.waitingForPicture && !controller.screen.black &&
+            controller.screen.screenOn == true && controller.lockApproval.phase != .verifying
+    }
+
     private var lockControls: some View {
         VStack {
             HStack(spacing: 8) {
                 Button(action: end) { icon("chevron.left") }
                     .accessibilityLabel("结束远控并返回")
                 Spacer()
-                if controller.screen.waitingForPicture && !controller.screen.black &&
-                   controller.screen.screenOn == true && controller.lockApproval.phase != .verifying {
-                    ProgressView().tint(.white).controlSize(.small)
-                        .accessibilityLabel("等待实时画面")
-                        .padding(8)
-                        .background(.black.opacity(0.52), in: Circle())
+                if waitingForVideo && controller.pictureIssue == nil {
+                    HStack(spacing: 7) {
+                        ProgressView().tint(.white).controlSize(.small)
+                        Text(controller.repairingPicture ? "正在恢复画面" : controller.pictureStage.status)
+                            .font(.footnote.weight(.medium)).multilineTextAlignment(.center)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.72), in: Capsule())
+                    .accessibilityElement(children: .combine)
                 }
                 if controller.screen.canCheckLock,
                    let id = controller.lockApproval.id, controller.lockApproval.phase == .cancelled {
@@ -102,6 +112,20 @@ struct RemoteProtectionView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 10)
             .padding(.top, 4)
+            if waitingForVideo, let issue = controller.pictureIssue {
+                VStack(spacing: 10) {
+                    Text("连接仍在线").font(.headline)
+                    Text(issue).font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button(action: refresh) {
+                        Label("重新启动画面", systemImage: "arrow.clockwise")
+                    }.buttonStyle(.borderedProminent)
+                }
+                .padding(16)
+                .frame(maxWidth: 360)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                .padding(.horizontal, 20)
+            }
             Spacer(minLength: 0)
         }
     }

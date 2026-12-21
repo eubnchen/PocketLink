@@ -52,7 +52,7 @@ jobs:
             AD_HOC_CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Package PocketLink-iOS-v1.3.6-unsigned.ipa and verify structure for lcsign
+      - name: Package PocketLink-iOS-v1.3.7-unsigned.ipa and verify structure for lcsign
         working-directory: ios
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/PocketLink.app"
@@ -71,13 +71,13 @@ jobs:
           rm -rf "$APP_PATH/_CodeSignature" "$APP_PATH/Frameworks/WebRTC.framework/_CodeSignature"
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/PocketLink.app
-          zip -qry PocketLink-iOS-v1.3.6-unsigned.ipa Payload
-          ls -lh PocketLink-iOS-v1.3.6-unsigned.ipa
-          unzip -l PocketLink-iOS-v1.3.6-unsigned.ipa | grep -E "PocketLink.app/PocketLink|WebRTC.framework/WebRTC"
+          zip -qry PocketLink-iOS-v1.3.7-unsigned.ipa Payload
+          ls -lh PocketLink-iOS-v1.3.7-unsigned.ipa
+          unzip -l PocketLink-iOS-v1.3.7-unsigned.ipa | grep -E "PocketLink.app/PocketLink|WebRTC.framework/WebRTC"
 
       - name: Upload PocketLink iOS Unsigned IPA
         uses: actions/upload-artifact@v4
         with:
           name: PocketLink-iOS-Unsigned-IPA
-          path: ios/PocketLink-iOS-v1.3.6-unsigned.ipa
+          path: ios/PocketLink-iOS-v1.3.7-unsigned.ipa
           retention-days: 30
