@@ -256,6 +256,7 @@ class PocketLinkHostService : Service() {
                     deviceName = identity.deviceName,
                     keys = keys,
                     activationManager = app.activationManager,
+                    autoUnlockVault = app.autoUnlockVault,
                     initialVideoConfig = cfg,
                     notificationSyncEnabled = configStore.isNotificationSyncEnabled(),
                     sendSignal = { payload ->

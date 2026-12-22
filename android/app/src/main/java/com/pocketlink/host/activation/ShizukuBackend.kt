@@ -56,6 +56,17 @@ class ShizukuBackend(private val context: Context) : ActivationBackend {
 
     override suspend fun isReady(): Boolean = isShizukuRunning() && hasPermission()
 
+    override suspend fun runShellCommand(command: String, timeoutMs: Long): String? =
+        withContext(Dispatchers.IO) {
+            if (!isReady()) return@withContext null
+            runCatching {
+                val shell = ensureBridge()
+                withTimeout(timeoutMs + 500L) {
+                    shell.runShellCommand(command, timeoutMs.toInt())
+                }
+            }.getOrNull()
+        }
+
     private suspend fun ensureBridge(): IShellBridge {
         bridge?.let { if (it.asBinder().isBinderAlive) return it }
 

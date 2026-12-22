@@ -14,6 +14,7 @@ import androidx.core.app.RemoteInput
 import com.pocketlink.host.BuildConfig
 import com.pocketlink.host.scrcpy.ScrcpyProtocol
 import com.pocketlink.host.scrcpy.ScrcpyVideoConfig
+import com.pocketlink.host.service.LockWindowGuard
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbStream
 import io.github.muntashirakon.adb.android.AdbMdns
@@ -353,6 +354,39 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
     }
 
     override suspend fun isReady(): Boolean = connectTls(forceReconnect = false)
+
+    override suspend fun runShellCommand(command: String, timeoutMs: Long): String? =
+        withContext(Dispatchers.IO) {
+            if (!connectTls(forceReconnect = false)) return@withContext null
+            try {
+                openStreamBounded("shell:$command", minOf(timeoutMs, 2_000L)).use { stream ->
+                    withTimeout(timeoutMs) {
+                        runInterruptible(Dispatchers.IO) {
+                            readShellUntilMarker(stream.openInputStream(), LockWindowGuard.PROBE_END_MARKER)
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                if (cancelled !is TimeoutCancellationException) throw cancelled
+                null
+            } catch (e: Exception) {
+                Log.w(TAG, "Wireless ADB shell command failed: ${e.message}")
+                null
+            }
+        }
+
+    private fun readShellUntilMarker(input: java.io.InputStream, marker: String): String {
+        val out = StringBuilder(1024)
+        val buf = ByteArray(512)
+        val maxChars = 16 * 1024
+        while (out.length < maxChars) {
+            val count = input.read(buf)
+            if (count <= 0) break
+            out.append(String(buf, 0, count, StandardCharsets.UTF_8))
+            if (out.contains(marker)) break
+        }
+        return out.toString()
+    }
 
     private suspend fun openStreamBounded(dest: String, timeoutMs: Long): AdbStream {
         return try {

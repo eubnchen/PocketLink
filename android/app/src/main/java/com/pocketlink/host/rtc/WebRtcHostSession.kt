@@ -13,6 +13,7 @@ import com.pocketlink.host.activation.RemoteStreamSlot
 import com.pocketlink.host.activation.ScrcpyDiagnosticCode
 import com.pocketlink.host.activation.ScrcpyDiagnostics
 import com.pocketlink.host.activation.ScrcpySessionHandle
+import com.pocketlink.host.crypto.AutoUnlockVault
 import com.pocketlink.host.crypto.DerivedPairKeys
 import com.pocketlink.host.crypto.PairCrypto
 import com.pocketlink.host.scrcpy.ScrcpyControlWriter
@@ -21,9 +22,12 @@ import com.pocketlink.host.scrcpy.ScrcpyDeviceMessageReader
 import com.pocketlink.host.scrcpy.ScrcpyVideoConfig
 import com.pocketlink.host.scrcpy.ScrcpyVideoPacket
 import com.pocketlink.host.scrcpy.ScrcpyVideoReader
+import com.pocketlink.host.service.AutoUnlockEngine
 import com.pocketlink.host.service.HostDashboard
 import com.pocketlink.host.service.LockClockSampler
+import com.pocketlink.host.service.LockState
 import com.pocketlink.host.service.ScreenGuard
+import com.pocketlink.host.service.UnlockResultStatus
 import com.pocketlink.host.service.NotificationRingBuffer
 import com.pocketlink.host.service.SyncedNotificationItem
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +76,7 @@ class WebRtcHostSession(
     private val deviceName: String,
     private val keys: DerivedPairKeys,
     private val activationManager: ActivationManager,
+    private val autoUnlockVault: AutoUnlockVault,
     private val initialVideoConfig: ScrcpyVideoConfig,
     private val notificationSyncEnabled: Boolean,
     private val sendSignal: (JSONObject) -> Unit,
@@ -112,6 +117,8 @@ class WebRtcHostSession(
     private val clipboardSeq = AtomicLong(1L)
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val keyguard = KeyguardSession()
+    private val unlockEngine = AutoUnlockEngine(context, autoUnlockVault, activationManager)
+    private val unlockAttempted = AtomicBoolean(false)
 
     @Volatile
     private var peerConnection: PeerConnection? = null
@@ -141,7 +148,8 @@ class WebRtcHostSession(
         if (!authenticated) return
         sendControlJson(JSONObject().put("t", "lock_status")
             .put("screenOn", powerManager.isInteractive)
-            .put("lockState", ScreenGuard.state(context).wire))
+            .put("lockState", ScreenGuard.state(context).wire)
+            .put("autoUnlockReady", autoUnlockVault.isReady()))
     }
 
     fun cancelPendingLockAction() { keyguard.cancelIfPending() }
@@ -430,6 +438,7 @@ class WebRtcHostSession(
                         .put("videoReady", waitForReceiver)
                         .put("screenOn", powerManager.isInteractive)
                         .put("lockState", ScreenGuard.state(context).wire)
+                        .put("autoUnlockReady", autoUnlockVault.isReady())
                         .put("mac", serverMac)
                         .put("deviceName", deviceName)
                         .put("width", currentWidth)
@@ -458,6 +467,57 @@ class WebRtcHostSession(
 
         when (type) {
             "wake_keyguard" -> if (!interrupted) requestKeyguardWake(obj.opt("request") as? String ?: return)
+            "unlock_device" -> {
+                val channel = controlChannel ?: return
+                val request = obj.opt("request") as? String ?: return
+                if (closed.get() || interrupted || !authenticated) return
+                if (ScreenGuard.state(context) == LockState.OPEN) {
+                    sendControlJson(
+                        JSONObject()
+                            .put("t", "unlock_result")
+                            .put("request", request)
+                            .put("status", UnlockResultStatus.ALREADY_UNLOCKED.wire)
+                            .put("screenOn", powerManager.isInteractive)
+                            .put("lockState", LockState.OPEN.wire)
+                            .put("autoUnlockReady", autoUnlockVault.isReady())
+                    )
+                    return
+                }
+                if (!unlockAttempted.compareAndSet(false, true)) {
+                    sendControlJson(
+                        JSONObject()
+                            .put("t", "unlock_result")
+                            .put("request", request)
+                            .put("status", UnlockResultStatus.ALREADY_ATTEMPTED.wire)
+                            .put("screenOn", powerManager.isInteractive)
+                            .put("lockState", ScreenGuard.state(context).wire)
+                            .put("autoUnlockReady", autoUnlockVault.isReady())
+                    )
+                    return
+                }
+                scope.launch {
+                    fun activeSession() = isActive && authenticated && !interrupted && channel === controlChannel
+                    val result = unlockEngine.executeUnlock(
+                        backendId = activeBackendId,
+                        getWriter = { controlWriter },
+                        getDimensions = { currentWidth to currentHeight },
+                        isSessionActive = ::activeSession,
+                        wake = ::wakeScreen
+                    )
+                    if (activeSession()) {
+                        sendControlJson(
+                            JSONObject()
+                                .put("t", "unlock_result")
+                                .put("request", request)
+                                .put("status", result.status.wire)
+                                .put("detail", result.detail)
+                                .put("screenOn", powerManager.isInteractive)
+                                .put("lockState", ScreenGuard.state(context).wire)
+                                .put("autoUnlockReady", autoUnlockVault.isReady())
+                        )
+                    }
+                }
+            }
             "dismiss_keyguard" -> {
                 val channel = controlChannel ?: return
                 val request = obj.opt("request") as? String ?: return
@@ -580,6 +640,7 @@ class WebRtcHostSession(
                         .put("charging", charging)
                         .put("screenOn", powerManager.isInteractive)
                         .put("lockState", ScreenGuard.state(context).wire)
+                        .put("autoUnlockReady", autoUnlockVault.isReady())
                 )
             }
         }
@@ -683,8 +744,11 @@ class WebRtcHostSession(
             report(VideoStage.PREPARING)
             // Assign inside the timeout so even a cancellation at the return
             // boundary still leaves the handle owned by our finally block.
+            // Keep a sleeping locked phone dark until the controller completes biometric
+            // authorization or explicitly wakes the device.
+            val effectiveConfig = config.copy(powerOn = ScreenGuard.state(context) == LockState.OPEN)
             withTimeout(24_000L) {
-                stream = activationManager.startScrcpy(config) { backend ->
+                stream = activationManager.startScrcpy(effectiveConfig) { backend ->
                     activeBackendId = backend
                     report(if (backend == "wireless_adb") VideoStage.WIRELESS else VideoStage.BRIDGE)
                 }

@@ -14,6 +14,7 @@ import java.net.InetAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
@@ -208,4 +209,35 @@ class ShizukuShellService : IShellBridge.Stub() {
     override fun isScrcpyRunning(): Boolean = scrcpyProcess?.isAlive == true
 
     override fun getLastError(): String = lastError
+
+    override fun runShellCommand(command: String, timeoutMs: Int): String {
+        return try {
+            val proc = ProcessBuilder("sh", "-c", command)
+                .redirectErrorStream(true)
+                .start()
+            val out = StringBuilder(1024)
+            val readerThread = thread(isDaemon = true, name = "pl-shizuku-cmd") {
+                runCatching {
+                    val buf = ByteArray(512)
+                    val input = proc.inputStream
+                    while (out.length < 16 * 1024) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        synchronized(out) {
+                            out.append(String(buf, 0, n, StandardCharsets.UTF_8))
+                        }
+                    }
+                }
+            }
+            val finished = proc.waitFor(timeoutMs.coerceIn(500, 10_000).toLong(), TimeUnit.MILLISECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+            }
+            readerThread.join(250L)
+            synchronized(out) { out.toString() }
+        } catch (e: Exception) {
+            Log.w(TAG, "runShellCommand failed: ${e.message}")
+            ""
+        }
+    }
 }

@@ -17,13 +17,13 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.3.8</string>
+    <string>1.4.0</string>
     <key>CFBundleVersion</key>
-    <string>12</string>
+    <string>13</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSFaceIDUsageDescription</key>
-    <string>用于确认更改旧版连接保护、唤醒已锁定的安卓手机或申请收起锁屏。安卓要求 PIN 时仍需在安卓手机上验证。</string>
+    <string>用于在安卓手机处于锁屏状态时验证身份，并授权安卓本机使用已加密保存的锁屏密码执行单次自动解锁。</string>
     <key>NSCameraUsageDescription</key>
     <string>用于扫描 Android 端二维码完成面对面端到端加密配对</string>
     <key>NSLocalNetworkUsageDescription</key>

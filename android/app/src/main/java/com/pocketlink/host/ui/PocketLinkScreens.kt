@@ -27,10 +27,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +84,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pocketlink.host.BuildConfig
 import com.pocketlink.host.activation.ActivationManager
 import com.pocketlink.host.activation.HyperOsChecklistState
+import com.pocketlink.host.crypto.AutoUnlockPinValidator
+import com.pocketlink.host.crypto.AutoUnlockVault
 import com.pocketlink.host.crypto.HostConfigStore
 import com.pocketlink.host.crypto.HostIdentity
 import com.pocketlink.host.crypto.PairCrypto
@@ -125,6 +129,7 @@ private val QUALITY_PRESETS = listOf(
 fun PocketLinkRootScreen(
     configStore: HostConfigStore,
     activationManager: ActivationManager,
+    autoUnlockVault: AutoUnlockVault,
     onRequestNotificationPermission: () -> Unit
 ) {
     val context = LocalContext.current
@@ -239,6 +244,7 @@ fun PocketLinkRootScreen(
             RootRoute.SETTINGS -> SettingsPageScreen(
                 configStore = configStore,
                 activationManager = activationManager,
+                autoUnlockVault = autoUnlockVault,
                 identity = identity,
                 notifSyncEnabled = notifSyncEnabled,
                 onBack = { route = RootRoute.HOME },
@@ -1121,6 +1127,7 @@ private fun SettingHeading(index: String, title: String) {
 private fun SettingsPageScreen(
     configStore: HostConfigStore,
     activationManager: ActivationManager,
+    autoUnlockVault: AutoUnlockVault,
     identity: HostIdentity,
     notifSyncEnabled: Boolean,
     onBack: () -> Unit,
@@ -1143,6 +1150,8 @@ private fun SettingsPageScreen(
     var saving by remember { mutableStateOf(false) }
     val statusTip = worker.error ?: worker.hint
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showAutoUnlockSheet by remember { mutableStateOf(false) }
+    val autoUnlockStatus by autoUnlockVault.status.collectAsState()
     BackHandler(onBack = onBack)
 
     Scaffold(
@@ -1168,6 +1177,65 @@ private fun SettingsPageScreen(
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Section 0: Auto-Unlock (Local Encrypted Credential for iPhone Face ID Unlock)
+            Surface(
+                color = CardBg,
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, if (autoUnlockStatus.ready) AccentGreen.copy(alpha = .45f) else BorderColor),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAutoUnlockSheet = true }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .background(
+                                if (autoUnlockStatus.ready) AccentGreen.copy(alpha = .14f)
+                                else MaterialTheme.colorScheme.secondaryContainer,
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = if (autoUnlockStatus.ready) AccentGreen else MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("自动解锁", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextPrimary)
+                        Text(
+                            text = when {
+                                autoUnlockStatus.ready -> "锁屏时可通过 iPhone 面容 ID 远程解锁"
+                                autoUnlockStatus.hasPin -> "已保存本机密码，当前处于关闭状态"
+                                else -> "存入本机锁屏密码，支持 iPhone 面容 ID 异地解锁"
+                            },
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                    Text(
+                        text = when {
+                            autoUnlockStatus.ready -> "就绪"
+                            autoUnlockStatus.hasPin -> "已关闭"
+                            else -> "未设置"
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (autoUnlockStatus.ready) AccentGreen else TextSecondary
+                    )
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondary)
+                }
+            }
+
             // Section 1: Connection
             Surface(
                 color = CardBg,
@@ -1324,6 +1392,13 @@ private fun SettingsPageScreen(
         }
     }
 
+    if (showAutoUnlockSheet) {
+        AutoUnlockSettingsSheet(
+            vault = autoUnlockVault,
+            onDismiss = { showAutoUnlockSheet = false }
+        )
+    }
+
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
@@ -1340,6 +1415,231 @@ private fun SettingsPageScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AutoUnlockSettingsSheet(
+    vault: AutoUnlockVault,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val status by vault.status.collectAsState()
+    var showPinDialog by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("自动解锁", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("自动解锁", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (status.ready) "已就绪 · 锁屏时由 iPhone 面容 ID 触发" else "开启后可远程解锁锁屏手机",
+                                fontSize = 12.sp,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = status.enabled,
+                            onCheckedChange = { wantEnable ->
+                                if (wantEnable && !status.hasPin) {
+                                    showPinDialog = true
+                                } else {
+                                    vault.setEnabled(wantEnable)
+                                }
+                            }
+                        )
+                    }
+
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(BorderColor.copy(alpha = 0.6f))
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showPinDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (status.hasPin) "更新锁屏密码" else "设置锁屏密码",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondary)
+                    }
+                }
+            }
+
+            Text(
+                text = "锁屏密码仅通过 Android Keystore 加密保存在这台安卓手机本地，永远不会上传服务器，也不会发给 iPhone。",
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = TextSecondary
+            )
+
+            Surface(
+                color = AccentGreen.copy(alpha = 0.10f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "安全约束：仅在安卓处于锁屏且 iPhone 通过面容 ID 验证后触发；解锁前校验系统锁屏窗口（避开 SIM 锁、防误触及支付页），每次连接最多尝试一次，失败自动停止避免锁机。",
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        color = TextPrimary
+                    )
+                }
+            }
+
+            if (status.hasPin) {
+                OutlinedButton(
+                    onClick = { showClearConfirm = true },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("清除已保存的锁屏密码", color = AccentRed)
+                }
+            }
+        }
+    }
+
+    if (showPinDialog) {
+        var pinInput by remember { mutableStateOf("") }
+        var confirmInput by remember { mutableStateOf("") }
+        var alphanumericMode by remember { mutableStateOf(false) }
+        var errorText by remember { mutableStateOf<String?>(null) }
+        val kbType = if (alphanumericMode) KeyboardType.Password else KeyboardType.NumberPassword
+
+        AlertDialog(
+            onDismissRequest = { showPinDialog = false },
+            title = { Text(if (status.hasPin) "更新锁屏密码" else "设置锁屏密码") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "输入你在这台安卓手机上设置的数字 PIN 或锁屏密码（4 至 16 位）。",
+                        fontSize = 13.sp,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = {
+                            pinInput = it.take(AutoUnlockPinValidator.MAX_LENGTH)
+                            errorText = null
+                        },
+                        label = { Text("锁屏密码") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = kbType),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = confirmInput,
+                        onValueChange = {
+                            confirmInput = it.take(AutoUnlockPinValidator.MAX_LENGTH)
+                            errorText = null
+                        },
+                        label = { Text("再次输入确认") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = kbType),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        onClick = { alphanumericMode = !alphanumericMode },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text(if (alphanumericMode) "切换纯数字键盘" else "密码含字母？切换混合键盘", fontSize = 12.sp)
+                    }
+                    if (errorText != null) {
+                        Text(errorText.orEmpty(), fontSize = 12.sp, color = AccentRed)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val invalid = AutoUnlockPinValidator.validate(pinInput)
+                    when {
+                        invalid != null -> errorText = invalid
+                        pinInput != confirmInput -> errorText = "两次输入的密码不一致"
+                        else -> {
+                            val ok = vault.savePin(pinInput.toCharArray())
+                            pinInput = ""
+                            confirmInput = ""
+                            if (ok) {
+                                showPinDialog = false
+                                Toast.makeText(context, "锁屏密码已加密保存，自动解锁已就绪", Toast.LENGTH_SHORT).show()
+                            } else {
+                                errorText = "本机密钥库加密保存失败，请重试"
+                            }
+                        }
+                    }
+                }) {
+                    Text("加密保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("清除锁屏密码？") },
+            text = { Text("清除后将关闭自动解锁，iPhone 连接锁屏设备时不再自动解锁。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    vault.clearPin()
+                    Toast.makeText(context, "已清除锁屏密码", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("确认清除", color = AccentRed)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) { Text("取消") }
             }
         )
     }

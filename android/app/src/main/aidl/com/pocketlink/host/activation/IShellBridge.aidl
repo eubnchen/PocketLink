@@ -23,4 +23,5 @@ interface IShellBridge {
     void stopScrcpySession() = 4;
     boolean isScrcpyRunning() = 5;
     String getLastError() = 6;
+    String runShellCommand(String command, int timeoutMs) = 7;
 }

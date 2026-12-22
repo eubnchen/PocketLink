@@ -61,6 +61,19 @@ class ActivationManager(private val context: Context) {
         return backend.startScrcpy(config)
     }
 
+    suspend fun runShellCommand(
+        preferredBackendId: String,
+        command: String,
+        timeoutMs: Long = 2_500L
+    ): String? {
+        val backend = when (preferredBackendId) {
+            shizuku.backendId -> if (shizuku.isReady()) shizuku else resolveReadyBackend()
+            wirelessAdb.backendId -> if (wirelessAdb.isReady()) wirelessAdb else resolveReadyBackend()
+            else -> resolveReadyBackend()
+        } ?: return null
+        return backend.runShellCommand(command, timeoutMs)
+    }
+
     fun inspectChecklist(): HyperOsChecklistState {
         val devEnabled = runCatching {
             Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1

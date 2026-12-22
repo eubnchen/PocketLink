@@ -42,5 +42,6 @@ interface ActivationBackend {
     val displayName: String
     suspend fun isReady(): Boolean
     suspend fun startScrcpy(config: ScrcpyVideoConfig): ScrcpySessionHandle
+    suspend fun runShellCommand(command: String, timeoutMs: Long = 2_500L): String? = null
     fun shutdown()
 }

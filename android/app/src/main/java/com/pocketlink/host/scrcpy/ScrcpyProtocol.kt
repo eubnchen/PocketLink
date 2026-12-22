@@ -15,7 +15,8 @@ data class ScrcpyVideoConfig(
     val maxSize: Int = 1080,
     val bitrate: Int = 4_000_000,
     val maxFps: Int = 60,
-    val iFrameIntervalSec: Int = 2
+    val iFrameIntervalSec: Int = 2,
+    val powerOn: Boolean = true
 )
 
 object ScrcpyProtocol {
@@ -67,7 +68,7 @@ object ScrcpyProtocol {
             "send_frame_meta=true",
             "send_dummy_byte=true",
             "clipboard_autosync=true",
-            "power_on=true",
+            "power_on=${config.powerOn}",
             "cleanup=false"
         )
     }

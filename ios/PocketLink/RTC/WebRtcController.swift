@@ -93,6 +93,7 @@ final class WebRtcController: NSObject, ObservableObject {
     @Published private(set) var lockNotice: String?
     @Published private(set) var waking = false
     @Published private(set) var lockApproval = RemoteLockApproval()
+    @Published private(set) var autoUnlock = RemoteAutoUnlock()
     private var checkAndroidLock = false
     private let beforePrompt = LockStatusCheck()
     private var lockProbe: Int64?
@@ -179,6 +180,7 @@ final class WebRtcController: NSObject, ObservableObject {
         disconnect(sendBye: false)
         running = true
         checkAndroidLock = checkLock
+        autoUnlock.resetForNewSession()
         retries = RetryBudget()
         signalRetries = RetryBudget()
         selectedQuality = VideoQualityPreset.presets[quality.ceiling]
@@ -228,6 +230,7 @@ final class WebRtcController: NSObject, ObservableObject {
         keys = nil
         checkAndroidLock = false
         lockApproval = RemoteLockApproval()
+        autoUnlock.resetForNewSession()
         connectionWake = ConnectionWake()
         state = .idle
     }
@@ -279,6 +282,7 @@ final class WebRtcController: NSObject, ObservableObject {
         screen = RemoteScreenStatus()
         cancelConnectionWake()
         lockApproval.invalidate()
+        autoUnlock.resetForReconnect()
         dismissRequest = nil
         lockNotice = nil
         toastBanner = nil
@@ -567,11 +571,16 @@ final class WebRtcController: NSObject, ObservableObject {
         }
     }
 
-    private func updateLock(_ value: String?, screenOn: Bool?) {
+    private func updateLock(_ value: String?, screenOn: Bool?, autoUnlockReady: Bool? = nil) {
         let old = screen.lock
+        let previousReady = autoUnlock.hostReady
+        autoUnlock.updateHostReady(autoUnlockReady)
         let allowedInput = screen.acceptsInput
         let previousOn = screen.screenOn
         let refresh = screen.updateLock(value, screenOn: screenOn)
+        if screen.lock == .open {
+            autoUnlock.clearOnOpen()
+        }
         if ConnectionWake.invalidatesApproval(from: old, to: screen.lock,
                                              previousOn: previousOn, screenOn: screenOn) {
             cancelConnectionWake()
@@ -595,16 +604,23 @@ final class WebRtcController: NSObject, ObservableObject {
             beforePrompt.cancel()
             lockApproval.invalidate()
         }
-        guard old != screen.lock || (powerConfirmed && locked) else {
+        let eligibilityChanged = previousReady != autoUnlock.hostReady
+        guard old != screen.lock || (powerConfirmed && locked) || (eligibilityChanged && locked) else {
             if allowedInput && !screen.acceptsInput { cancelTouches() }
             if value == "showing" { finishTrustedSwipeIfReady() }
             return
         }
-        lockApproval.observe(screen.lock, enabled: checkAndroidLock && screenOn != nil)
+        let offerBiometric = checkAndroidLock && screenOn != nil && autoUnlock.shouldOfferFaceId(lock: screen.lock)
+        lockApproval.observe(screen.lock, enabled: offerBiometric)
         cancelTouches()
         dismissRequest = nil
-        lockNotice = nil
+        if screen.lock == .open { lockNotice = nil }
         finishTrustedSwipeIfReady()
+    }
+
+    func dismissUnlockBanner() {
+        autoUnlock.dismissBanner()
+        if !autoUnlock.inProgress { lockNotice = nil }
     }
 
     private func finishTrustedSwipeIfReady() {
@@ -660,7 +676,9 @@ final class WebRtcController: NSObject, ObservableObject {
         }
         guard lockApproval.begin(id: challenge, foreground: foreground, retry: retry) else { return }
         lockNotice = nil
-        let reason = screen.screenOn == false ? "验证身份以唤醒 \(device.name)" : "验证身份以请求收起 \(device.name) 的锁屏"
+        let reason = autoUnlock.shouldOfferFaceId(lock: screen.lock)
+            ? "验证\(ControlAccess.name)以解锁 \(device.name)"
+            : (screen.screenOn == false ? "验证身份以唤醒 \(device.name)" : "验证身份以请求收起 \(device.name) 的锁屏")
         let accepted = await ControlAccess.verify(reason: reason)
         // The system sheet can return its result just before the scene becomes active.
         if accepted {
@@ -671,8 +689,25 @@ final class WebRtcController: NSObject, ObservableObject {
         let valid = accepted && foreground && !Task.isCancelled && state == .streaming &&
             dcAuthenticated && (screen.lock == .authenticationRequired || screen.lock == .showing)
         guard lockApproval.finish(id: challenge, verified: valid) else { return }
-        // Re-read the actual lock state after the local prompt. No cached telemetry
-        // can authorize waking an app that has since been unlocked.
+
+        if autoUnlock.shouldOfferFaceId(lock: screen.lock) {
+            let reqId = UUID().uuidString.lowercased()
+            guard autoUnlock.beginRequest(id: reqId) else { return }
+            lockNotice = "\(ControlAccess.name)已通过，正在解锁 \(device.name)…"
+            diagnostics.record("unlock_send", at: uptime)
+            sendControlJson(["t": "unlock_device", "request": reqId])
+            followLockTransition()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                guard let self, self.autoUnlock.activeRequestId == reqId else { return }
+                self.diagnostics.record("unlock_timeout", at: self.uptime)
+                _ = self.autoUnlock.handleResult(request: reqId, status: "timeout")
+                self.lockNotice = self.autoUnlock.banner?.message
+            }
+            return
+        }
+
+        // Fallback for older hosts that do not support local encrypted auto-unlock.
         guard connectionWake.authorize(at: ProcessInfo.processInfo.systemUptime) else { return }
         // Use a separate token range. A telemetry packet from the same millisecond
         // must not approve an action after the system prompt.
@@ -1103,7 +1138,9 @@ final class WebRtcController: NSObject, ObservableObject {
                 "auth_ok lock=\(SessionDiagnostics.sanitizeToken(obj["lockState"] as? String)) on=\(obj["screenOn"] as? Bool ?? false)",
                 at: uptime
             )
-            updateLock(obj["lockState"] as? String, screenOn: obj["screenOn"] as? Bool)
+            updateLock(obj["lockState"] as? String,
+                       screenOn: obj["screenOn"] as? Bool,
+                       autoUnlockReady: obj["autoUnlockReady"] as? Bool)
             videoQueue.async { [feed, videoChannel] in feed.channel = videoChannel }
             configureMonitor()
             if let w = obj["width"] as? Int, let h = obj["height"] as? Int, w > 0, h > 0 {
@@ -1151,7 +1188,28 @@ final class WebRtcController: NSObject, ObservableObject {
 
         case "lock_status":
             if let on = obj["screenOn"] as? Bool { telemetry.screenOn = on }
-            updateLock(obj["lockState"] as? String, screenOn: obj["screenOn"] as? Bool)
+            updateLock(obj["lockState"] as? String,
+                       screenOn: obj["screenOn"] as? Bool,
+                       autoUnlockReady: obj["autoUnlockReady"] as? Bool)
+
+        case "unlock_result":
+            guard let reqId = obj["request"] as? String else { return }
+            let status = SessionDiagnostics.sanitizeToken(obj["status"] as? String)
+            let detail = SessionDiagnostics.sanitizeToken(obj["detail"] as? String)
+            let on = obj["screenOn"] as? Bool
+            if let on { telemetry.screenOn = on }
+            diagnostics.record("unlock_\(status)\(detail.isEmpty ? "" : ":\(detail)")", at: uptime)
+            _ = autoUnlock.handleResult(request: reqId, status: status)
+            updateLock(obj["lockState"] as? String,
+                       screenOn: on,
+                       autoUnlockReady: obj["autoUnlockReady"] as? Bool)
+            if status == "unlocked" || status == "already_unlocked" {
+                lockNotice = nil
+                displayEngine.flushAndAwaitKeyframe()
+                requestVideoReset()
+            } else {
+                lockNotice = autoUnlock.banner?.message
+            }
 
         case "wake_result":
             guard let id = obj["request"] as? String, connectionWake.matches(id) else { return }
@@ -1204,7 +1262,9 @@ final class WebRtcController: NSObject, ObservableObject {
             let sentTs = (obj["ts"] as? Int64) ?? 0
             if sentTs < 0 && !beforePrompt.isWaiting(for: sentTs) { return }
             if sentTs >= 10_000_000_000_000 && sentTs != lockProbe { return }
-            updateLock(obj["lockState"] as? String, screenOn: obj["screenOn"] as? Bool)
+            updateLock(obj["lockState"] as? String,
+                       screenOn: obj["screenOn"] as? Bool,
+                       autoUnlockReady: obj["autoUnlockReady"] as? Bool)
             if sentTs < 0 {
                 beforePrompt.receive(sentTs, screen: screen)
             } else if let expected = lockProbe, sentTs == expected {

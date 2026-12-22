@@ -1,5 +1,6 @@
 import PocketLinkCore
 import SwiftUI
+import UIKit
 
 /// The remote touch surface is absent for this entire view. A lock screen stays
 /// visible without an app dialog. Protected app video has a separate read-only UI.
@@ -54,7 +55,17 @@ struct RemoteProtectionView: View {
                 Button(action: end) { icon("chevron.left") }
                     .accessibilityLabel("结束远控并返回")
                 Spacer()
-                if waitingForVideo && controller.pictureIssue == nil {
+                if controller.autoUnlock.inProgress {
+                    HStack(spacing: 7) {
+                        ProgressView().tint(.white).controlSize(.small)
+                        Text("正在解锁手机…")
+                            .font(.footnote.weight(.medium))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.72), in: Capsule())
+                } else if waitingForVideo && controller.pictureIssue == nil {
                     HStack(spacing: 7) {
                         ProgressView().tint(.white).controlSize(.small)
                         Text(controller.repairingPicture ? "正在恢复画面" : controller.pictureStage.status)
@@ -67,11 +78,12 @@ struct RemoteProtectionView: View {
                     .accessibilityElement(children: .combine)
                 }
                 if controller.screen.canCheckLock,
-                   let id = controller.lockApproval.id, controller.lockApproval.phase == .cancelled {
+                   let id = controller.lockApproval.id, controller.lockApproval.phase == .cancelled,
+                   !controller.autoUnlock.attemptedInSession {
                     Button {
                         requesting = Task { await controller.verifyLock(id, retry: true) }
-                    } label: { icon("arrow.clockwise") }
-                    .accessibilityLabel("重新验证\(ControlAccess.name)")
+                    } label: { icon("faceid") }
+                    .accessibilityLabel("使用\(ControlAccess.name)解锁")
                 }
                 Menu {
                     if let notice = controller.lockNotice {
@@ -119,6 +131,63 @@ struct RemoteProtectionView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 10)
             .padding(.top, 4)
+            if let banner = controller.autoUnlock.banner {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(banner.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                    Text(banner.message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        if banner.showManualWake {
+                            Button {
+                                controller.wakeDevice()
+                            } label: {
+                                Text("亮屏查看")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .background(Color.primary, in: Capsule())
+                                    .foregroundStyle(Color(uiColor: .systemBackground))
+                            }
+                        }
+                        Button {
+                            controller.dismissUnlockBanner()
+                        } label: {
+                            Text("知道了")
+                                .font(.subheadline.weight(.medium))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(.quaternary, in: Capsule())
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                }
+                .frame(maxWidth: 380, alignment: .leading)
+                .padding(16)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+            } else if controller.screen.lock == .authenticationRequired &&
+                        !controller.autoUnlock.hostReady &&
+                        !controller.autoUnlock.inProgress &&
+                        !waitingForVideo {
+                HStack(spacing: 10) {
+                    Image(systemName: "lock.fill")
+                        .font(.caption.weight(.semibold))
+                    Text("已锁屏 · 可在安卓端「设置 → 自动解锁」配置密码以启用\(ControlAccess.name)解锁")
+                        .font(.caption.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+            }
             if waitingForVideo, let issue = controller.pictureIssue {
                 VStack(spacing: 10) {
                     Text("连接仍在线").font(.headline)

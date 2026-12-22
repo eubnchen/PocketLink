@@ -125,7 +125,7 @@ struct AppSettingsView: View {
                     hint("连接后不自动验证。需要时可在设备菜单中选择「锁屏时验证并唤醒」。")
                 }
             }
-            hint("本机验证可授权唤醒、申请收起锁屏。安卓仍要求 PIN 时，请在安卓手机上解锁。")
+            hint("安卓端在「设置 → 自动解锁」加密存入本机锁屏密码并开启后，仅在安卓锁屏时通过 iPhone \(ControlAccess.name)验证即可自动解锁；每次连接最多尝试一次，失败即停止避免锁机。")
             Divider().overlay(Color.black.opacity(0.11))
             Toggle("黑屏前画面参考", isOn: $settings.enableFrameReference)
             hint("检测到黑屏就会暂停远程输入。开启此选项后，才会在内存中暂留黑屏前的只读缩略图，最多保留 30 秒。")
