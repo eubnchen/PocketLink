@@ -63,7 +63,7 @@ public struct RemoteAutoUnlock: Equatable, Sendable {
     }
 
     @discardableResult
-    public mutating func handleResult(request: String, status: String) -> Bool {
+    public mutating func handleResult(request: String, status: String, detail: String = "") -> Bool {
         guard activeRequestId == request else { return false }
         activeRequestId = nil
         inProgress = false
@@ -71,9 +71,12 @@ public struct RemoteAutoUnlock: Equatable, Sendable {
         case "unlocked", "already_unlocked":
             banner = nil
         case "pin_rejected":
+            let message = detail.hasPrefix("stealth_")
+                ? "息屏解锁未通过，可能是机型熄屏时拦截了锁屏触控。可在安卓「设置 → 自动解锁」关闭「解锁时熄灭本机屏幕」恢复常规亮屏解锁，或核对密码。"
+                : "已保存的锁屏密码未通过校验。为避免锁机，尝试一次后已自动停止，请在安卓端更新密码。"
             banner = RemoteUnlockBanner(
                 title: "自动解锁未成功",
-                message: "已保存的锁屏密码未通过校验。为避免锁机，尝试一次后已自动停止，请在安卓端更新密码。",
+                message: message,
                 isError: true,
                 showManualWake: true
             )

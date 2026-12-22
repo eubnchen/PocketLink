@@ -17,13 +17,14 @@ struct RemoteControlView: View {
     @State private var destinationAfterPanel: PanelDestination?
     @State private var showToolbar = true
     @State private var showFloatingMenu = false
+    @State private var showMoreTools = false
     @State private var showTextBar = false
+    @State private var liveKeyboardMode = true
     @State private var textDraft = ""
     @State private var showNotifications = false
     @State private var showQualityPicker = false
     @State private var showSettings = false
     @State private var showDiagnostics = false
-    @FocusState private var textInputFocused: Bool
 
     init(
         device: PairedDevice,
@@ -184,7 +185,7 @@ struct RemoteControlView: View {
                         home: { navigateFromBall(.home) },
                         recents: { navigateFromBall(.recents) },
                         menu: {
-                            textInputFocused = false
+                            showTextBar = false
                             showFloatingMenu = true
                         }
                     )
@@ -193,7 +194,27 @@ struct RemoteControlView: View {
                 }
 
                 if showTextBar {
-                    chineseInputBar
+                    NativeKeyboardBar(
+                        isPresented: $showTextBar,
+                        liveMode: $liveKeyboardMode,
+                        draftText: $textDraft,
+                        onCommitText: { value in
+                            controller.sendText(value)
+                        },
+                        onBackspace: {
+                            controller.sendKey(.delete)
+                        },
+                        onEnter: {
+                            triggerHaptic()
+                            controller.sendKey(.enter)
+                        },
+                        onPasteClipboard: {
+                            pasteLocalClipboardToRemote()
+                        },
+                        onDismiss: {
+                            showTextBar = false
+                        }
+                    )
                 }
 
                 if settings.hudStyle == .bottomBar && showToolbar {
@@ -222,8 +243,8 @@ struct RemoteControlView: View {
     private func hideControls() {
         destinationAfterPanel = nil
         showFloatingMenu = false
+        showMoreTools = false
         showTextBar = false
-        textInputFocused = false
         textDraft = ""
         showNotifications = false
         showQualityPicker = false
@@ -254,7 +275,6 @@ struct RemoteControlView: View {
     // MARK: - Floating controls
 
     private func navigateFromBall(_ key: AndroidKeycode) {
-        textInputFocused = false
         showTextBar = false
         controller.sendKey(key)
     }
@@ -275,11 +295,29 @@ struct RemoteControlView: View {
         switch destination {
         case .typing:
             showTextBar = true
-            textInputFocused = true
         case .quality: showQualityPicker = true
         case .notifications: showNotifications = true
         case .settings: showSettings = true
         case .diagnostics: showDiagnostics = true
+        }
+    }
+
+    private var smartPowerAppearance: (icon: String, title: String, shortTitle: String, tint: Color) {
+        if controller.isRemoteAsleep {
+            return ("sun.max.fill", "亮屏唤醒", "唤醒", .orange)
+        }
+        if controller.physicalScreenOff {
+            return ("eye.fill", "点亮屏幕", "点亮", .orange)
+        }
+        return ("moon.fill", "息屏控机", "息屏控", .indigo)
+    }
+
+    private func pasteLocalClipboardToRemote() {
+        if let clip = UIPasteboard.general.string, !clip.isEmpty {
+            triggerHaptic()
+            controller.sendClipboard(clip, paste: true)
+        } else {
+            controller.notifyToast("iPhone 剪贴板为空")
         }
     }
 
@@ -331,6 +369,8 @@ struct RemoteControlView: View {
                     navPill("square.on.square", "多任务") { sendKeyAndCloseMenu(.recents) }
                 }
                 panelActions
+                moreToolsSection
+                homeBallGuideCard
                 Button(role: .destructive) {
                     showFloatingMenu = false
                     exitSession()
@@ -351,7 +391,7 @@ struct RemoteControlView: View {
         .background(panelCanvas)
         .presentationBackground(panelCanvas)
         .presentationCornerRadius(32)
-        .presentationDetents([.height(568), .large])
+        .presentationDetents([.height(620), .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -441,25 +481,26 @@ struct RemoteControlView: View {
     private var panelActions: some View {
         let count = dynamicType.isAccessibilitySize ? 2 : 4
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: count)
+        let power = smartPowerAppearance
         return LazyVGrid(columns: columns, spacing: 8) {
-            sheetTile("keyboard", "中文打字") { dismissPanel(to: .typing) }
+            sheetTile("keyboard", "原机键盘") { dismissPanel(to: .typing) }
+            sheetTile(power.icon, power.title, tint: power.tint) {
+                triggerHaptic()
+                controller.toggleSmartScreenPower()
+                showFloatingMenu = false
+            }
             sheetTile("doc.on.doc", "发剪贴板") {
                 if let clip = UIPasteboard.general.string, !clip.isEmpty {
+                    triggerHaptic()
                     controller.sendClipboard(clip, paste: false)
+                } else {
+                    controller.notifyToast("iPhone 剪贴板为空")
                 }
                 showFloatingMenu = false
             }
-            sheetTile("sun.max.fill", "亮屏唤醒", tint: .orange) {
-                controller.wakeDevice()
-                showFloatingMenu = false
-            }
-            sheetTile(
-                controller.physicalScreenOff ? "eye.fill" : "moon.fill",
-                controller.physicalScreenOff ? "恢复亮屏" : "息屏控机",
-                tint: controller.physicalScreenOff ? .orange : .indigo
-            ) {
-                controller.togglePhysicalScreenPower()
-                showFloatingMenu = false
+            sheetTile("bell.fill", "通知(\(controller.notifications.count))",
+                      tint: controller.notifications.isEmpty ? .secondary : .orange) {
+                dismissPanel(to: .notifications)
             }
             sheetTile("speaker.plus", "音量 +") {
                 triggerHaptic()
@@ -475,22 +516,168 @@ struct RemoteControlView: View {
                 showFloatingMenu = false
             }
             sheetTile("sparkles.tv", "切换画质") { dismissPanel(to: .quality) }
-            sheetTile("bell.fill", "通知(\(controller.notifications.count))",
-                      tint: controller.notifications.isEmpty ? .secondary : .orange) {
-                dismissPanel(to: .notifications)
-            }
-            sheetTile("arrow.clockwise", "刷新画面") {
-                triggerHaptic()
-                controller.refreshVideo()
-                showFloatingMenu = false
-            }
-            sheetTile("gearshape", "App 设置") { dismissPanel(to: .settings) }
-            sheetTile("clipboard", "复制手机") {
-                if !controller.lastRemoteClipboard.isEmpty {
-                    UIPasteboard.general.string = controller.lastRemoteClipboard
+        }
+    }
+
+    private var moreToolsSection: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showMoreTools.toggle()
                 }
-                showFloatingMenu = false
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "ellipsis.circle.fill")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("更多工具")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text("刷新画面 · 剪贴板 · 设置")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: showMoreTools ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+
+            if showMoreTools {
+                Divider().padding(.horizontal, 14)
+                moreToolRow(
+                    icon: "arrow.clockwise",
+                    title: "刷新画面",
+                    subtitle: "画面卡住、花屏或黑屏时重新拉取关键帧"
+                ) {
+                    triggerHaptic()
+                    controller.refreshVideo()
+                    showFloatingMenu = false
+                }
+                Divider().padding(.horizontal, 14)
+                let remoteClip = controller.lastRemoteClipboard
+                moreToolRow(
+                    icon: "clipboard",
+                    title: "复制手机剪贴板",
+                    subtitle: remoteClip.isEmpty
+                        ? "暂未收到手机复制内容（安卓端复制后自动同步到这里）"
+                        : "点击写入 iPhone：\(remoteClip.prefix(24))"
+                ) {
+                    if !remoteClip.isEmpty {
+                        triggerHaptic()
+                        UIPasteboard.general.string = remoteClip
+                        controller.notifyToast("已复制手机剪贴板到 iPhone")
+                    } else {
+                        controller.notifyToast("暂未收到手机剪贴板内容")
+                    }
+                    showFloatingMenu = false
+                }
+                Divider().padding(.horizontal, 14)
+                moreToolRow(
+                    icon: "stethoscope",
+                    title: "连接诊断",
+                    subtitle: "查看连接路线、帧率与自动解锁日志"
+                ) {
+                    dismissPanel(to: .diagnostics)
+                }
+                Divider().padding(.horizontal, 14)
+                moreToolRow(
+                    icon: "gearshape",
+                    title: "App 设置",
+                    subtitle: "默认画质、剪贴板自动同步与操作栏样式"
+                ) {
+                    dismissPanel(to: .settings)
+                }
+            }
+        }
+        .background(panelSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func moreToolRow(
+        icon: String,
+        title: String,
+        subtitle: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(signalColor)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var homeBallGuideCard: some View {
+        let guideCols = [
+            GridItem(.flexible(minimum: 0), spacing: 8),
+            GridItem(.flexible(minimum: 0), spacing: 8)
+        ]
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                ZStack {
+                    Circle().fill(signalColor.opacity(0.20)).frame(width: 20, height: 20)
+                    Circle().fill(signalColor).frame(width: 10, height: 10)
+                }
+                Text("悬浮 Home 键使用说明")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                if settings.hudStyle == .bottomBar {
+                    Text("当前为底部栏模式")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            LazyVGrid(columns: guideCols, spacing: 6) {
+                guideChip("单击", "返回安卓桌面")
+                guideChip("双击", "打开多任务")
+                guideChip("上拉", "打开快捷面板")
+                guideChip("长按拖动", "贴边自由移位")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(panelSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func guideChip(_ gesture: String, _ desc: String) -> some View {
+        HStack(spacing: 5) {
+            Text(gesture)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(signalColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(signalColor.opacity(0.13), in: Capsule())
+            Text(desc)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
         }
     }
 
@@ -673,81 +860,27 @@ struct RemoteControlView: View {
         .foregroundStyle(.white)
     }
 
-    private var chineseInputBar: some View {
-        HStack(spacing: 8) {
-            TextField("输入中文 / 英文后点发送（原生粘贴直出）", text: $textDraft)
-                .textFieldStyle(.roundedBorder)
-                .focused($textInputFocused)
-                .onAppear { textInputFocused = true }
-                .submitLabel(.send)
-                .onSubmit {
-                    submitText()
-                }
-
-            Button("发送") {
-                submitText()
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(textDraft.isEmpty)
-
-            Button {
-                if let clip = UIPasteboard.general.string, !clip.isEmpty {
-                    controller.sendClipboard(clip, paste: true)
-                }
-            } label: {
-                Image(systemName: "clipboard.fill")
-            }
-            .buttonStyle(.bordered)
-
-            Button {
-                controller.sendKey(.delete)
-            } label: {
-                Image(systemName: "delete.left")
-            }
-            .buttonStyle(.bordered)
-
-            Button {
-                textInputFocused = false
-                showTextBar = false
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.bordered)
-        }
-        .padding(8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    private func submitText() {
-        let value = textDraft
-        guard !value.isEmpty else { return }
-        triggerHaptic()
-        controller.sendText(value)
-        textDraft = ""
-    }
-
     private var bottomControlBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let power = smartPowerAppearance
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 hudButton("chevron.left", "返回") { triggerHaptic(); controller.sendKey(.back) }
                 hudButton("circle", "主页") { triggerHaptic(); controller.sendKey(.home) }
                 hudButton("square.on.square", "多任务") { triggerHaptic(); controller.sendKey(.recents) }
-                hudButton("keyboard", "打字") {
+                hudButton("keyboard", "原机键盘") {
                     showTextBar.toggle()
-                    if showTextBar { textInputFocused = true }
                 }
                 hudButton("doc.on.doc", "发剪贴板") {
                     if let clip = UIPasteboard.general.string, !clip.isEmpty {
+                        triggerHaptic()
                         controller.sendClipboard(clip, paste: false)
+                    } else {
+                        controller.notifyToast("iPhone 剪贴板为空")
                     }
                 }
-                hudButton("sun.max.fill", "唤醒") { triggerHaptic(); controller.wakeDevice() }
-                hudButton(
-                    controller.physicalScreenOff ? "eye.fill" : "moon.fill",
-                    controller.physicalScreenOff ? "亮屏" : "息屏控"
-                ) {
+                hudButton(power.icon, power.shortTitle) {
                     triggerHaptic()
-                    controller.togglePhysicalScreenPower()
+                    controller.toggleSmartScreenPower()
                 }
                 hudButton("speaker.plus", "音量+") { triggerHaptic(); controller.sendKey(.volumeUp) }
                 hudButton("speaker.minus", "音量-") { triggerHaptic(); controller.sendKey(.volumeDown) }

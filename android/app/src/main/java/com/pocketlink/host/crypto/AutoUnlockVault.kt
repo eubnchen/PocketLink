@@ -19,7 +19,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 data class AutoUnlockStatus(
     val enabled: Boolean = false,
-    val hasPin: Boolean = false
+    val hasPin: Boolean = false,
+    val stealthScreenOff: Boolean = true
 ) {
     val ready: Boolean get() = enabled && hasPin
 }
@@ -50,6 +51,7 @@ class AutoUnlockVault(context: Context) {
         private const val KEY_ALIAS = "pocketlink_auto_unlock_v1"
         private const val PREFS_NAME = "pocketlink_auto_unlock_vault"
         private const val KEY_ENABLED = "enabled"
+        private const val KEY_STEALTH_SCREEN_OFF = "stealth_screen_off"
         private const val KEY_IV = "iv"
         private const val KEY_CIPHERTEXT = "ct"
         private const val GCM_TAG_BITS = 128
@@ -65,6 +67,17 @@ class AutoUnlockVault(context: Context) {
     fun hasPin(): Boolean = synchronized(lock) { hasValidStoredBlobLocked() }
 
     fun isReady(): Boolean = synchronized(lock) { readStatusLocked().ready }
+
+    fun isStealthScreenOff(): Boolean = synchronized(lock) {
+        prefs.getBoolean(KEY_STEALTH_SCREEN_OFF, true)
+    }
+
+    fun setStealthScreenOff(enabled: Boolean) {
+        synchronized(lock) {
+            prefs.edit().putBoolean(KEY_STEALTH_SCREEN_OFF, enabled).apply()
+            _status.value = readStatusLocked()
+        }
+    }
 
     fun setEnabled(enabled: Boolean) {
         synchronized(lock) {
@@ -142,7 +155,8 @@ class AutoUnlockVault(context: Context) {
     private fun readStatusLocked(): AutoUnlockStatus {
         val has = hasValidStoredBlobLocked()
         val enabled = has && prefs.getBoolean(KEY_ENABLED, false)
-        return AutoUnlockStatus(enabled = enabled, hasPin = has)
+        val stealth = prefs.getBoolean(KEY_STEALTH_SCREEN_OFF, true)
+        return AutoUnlockStatus(enabled = enabled, hasPin = has, stealthScreenOff = stealth)
     }
 
     private fun hasValidStoredBlobLocked(): Boolean {

@@ -66,5 +66,16 @@ struct RemoteAutoUnlockTests {
         let overlayBlocked = state.handleResult(request: "req-overlay", status: "blocked_overlay")
         #expect(overlayStart && overlayBlocked)
         #expect(state.banner?.message.contains("防误触") == true)
+
+        state.resetForNewSession()
+        state.updateHostReady(true)
+        let stealthStart = state.beginRequest(id: "req-stealth")
+        let stealthRejected = state.handleResult(
+            request: "req-stealth",
+            status: "pin_rejected",
+            detail: "stealth_com.android.systemui"
+        )
+        #expect(stealthStart && stealthRejected)
+        #expect(state.banner?.message.contains("解锁时熄灭本机屏幕") == true)
     }
 }

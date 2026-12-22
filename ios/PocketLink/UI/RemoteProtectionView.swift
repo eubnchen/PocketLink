@@ -26,7 +26,25 @@ struct RemoteProtectionView: View {
             } else if controller.screen.showsBlackScreenControls {
                 blackScreen
             } else {
-                Color.clear
+                if controller.autoUnlock.inProgress {
+                    // Hide the remote keypad video feed on iPhone during automated PIN entry.
+                    Color.black.opacity(0.96).ignoresSafeArea()
+                    VStack(spacing: 12) {
+                        Image(systemName: "lock.open.fill")
+                            .font(.system(size: 30, weight: .semibold))
+                            .foregroundStyle(.green)
+                        Text("正在安全解锁 \(controller.device.name)…")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        Text("已隐藏锁屏输入过程，进入桌面后自动显示画面")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.68))
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 24)
+                } else {
+                    Color.clear
+                }
                 lockControls
             }
         }

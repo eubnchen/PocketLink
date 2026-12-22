@@ -138,6 +138,7 @@ class WebRtcHostSession(
     private val remoteCandidates = EarlyCandidates<IceCandidate>()
     @Volatile private var lastControlAt = 0L
     @Volatile private var interrupted = false
+    @Volatile private var physicalScreenOff = false
 
     val isClosed: Boolean get() = closed.get()
     val authenticated: Boolean get() = dcAuthenticated.get() && !closed.get()
@@ -146,8 +147,11 @@ class WebRtcHostSession(
 
     fun reportScreenState() {
         if (!authenticated) return
+        val interactive = powerManager.isInteractive
+        if (!interactive) physicalScreenOff = false
         sendControlJson(JSONObject().put("t", "lock_status")
-            .put("screenOn", powerManager.isInteractive)
+            .put("screenOn", interactive)
+            .put("physicalScreenOff", physicalScreenOff)
             .put("lockState", ScreenGuard.state(context).wire)
             .put("autoUnlockReady", autoUnlockVault.isReady()))
     }
@@ -437,6 +441,7 @@ class WebRtcHostSession(
                         .put("t", "auth_ok")
                         .put("videoReady", waitForReceiver)
                         .put("screenOn", powerManager.isInteractive)
+                        .put("physicalScreenOff", physicalScreenOff)
                         .put("lockState", ScreenGuard.state(context).wire)
                         .put("autoUnlockReady", autoUnlockVault.isReady())
                         .put("mac", serverMac)
@@ -505,6 +510,7 @@ class WebRtcHostSession(
                         wake = ::wakeScreen
                     )
                     if (activeSession()) {
+                        physicalScreenOff = result.physicalScreenOff
                         sendControlJson(
                             JSONObject()
                                 .put("t", "unlock_result")
@@ -512,6 +518,7 @@ class WebRtcHostSession(
                                 .put("status", result.status.wire)
                                 .put("detail", result.detail)
                                 .put("screenOn", powerManager.isInteractive)
+                                .put("physicalScreenOff", physicalScreenOff)
                                 .put("lockState", ScreenGuard.state(context).wire)
                                 .put("autoUnlockReady", autoUnlockVault.isReady())
                         )
@@ -581,11 +588,13 @@ class WebRtcHostSession(
             }
             "wake" -> {
                 if (writer == null || interrupted) return
+                physicalScreenOff = false
                 runCatching { wakeScreen(writer) }
             }
             "display_power" -> {
                 if (writer == null) return
                 val on = obj.optBoolean("on", true)
+                physicalScreenOff = !on
                 runCatching { writer.setDisplayPower(on) }
             }
             "rotate" -> {
@@ -639,6 +648,7 @@ class WebRtcHostSession(
                         .put("battery", battery)
                         .put("charging", charging)
                         .put("screenOn", powerManager.isInteractive)
+                        .put("physicalScreenOff", physicalScreenOff)
                         .put("lockState", ScreenGuard.state(context).wire)
                         .put("autoUnlockReady", autoUnlockVault.isReady())
                 )

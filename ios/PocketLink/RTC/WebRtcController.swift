@@ -229,6 +229,7 @@ final class WebRtcController: NSObject, ObservableObject {
         running = false
         lastPictureWasProtected = false
         privacySuspended = false
+        physicalScreenOff = false
         retryTask?.cancel()
         retryTask = nil
         closeTransport(sendBye: sendBye)
@@ -542,7 +543,7 @@ final class WebRtcController: NSObject, ObservableObject {
         if dcAuthenticated {
             snapshot.autoUnlockHostReady = autoUnlock.hostReady
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.4.2"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.4.3"
         return snapshot.formattedSummary(appVersion: version)
     }
 
@@ -1019,6 +1020,18 @@ final class WebRtcController: NSObject, ObservableObject {
         showToast(paste ? "已粘贴到手机" : "已同步到手机剪贴板")
     }
 
+    var isRemoteAsleep: Bool {
+        screen.screenOn == false || !telemetry.screenOn
+    }
+
+    func toggleSmartScreenPower() {
+        if isRemoteAsleep {
+            wakeDevice()
+        } else {
+            togglePhysicalScreenPower()
+        }
+    }
+
     func wakeDevice() {
         cancelConnectionWake()
         physicalScreenOff = false
@@ -1030,7 +1043,11 @@ final class WebRtcController: NSObject, ObservableObject {
         guard acceptsInput else { return }
         physicalScreenOff.toggle()
         sendControlJson(["t": "display_power", "on": !physicalScreenOff])
-        showToast(physicalScreenOff ? "已开启息屏隐私模式（被控端屏幕熄灭）" : "已恢复被控端屏幕显示")
+        showToast(physicalScreenOff ? "已开启息屏控机（被控端屏幕熄灭）" : "已点亮被控端屏幕")
+    }
+
+    func notifyToast(_ message: String) {
+        showToast(message)
     }
 
     func rotateDevice() {
@@ -1301,7 +1318,13 @@ final class WebRtcController: NSObject, ObservableObject {
                 videoHeight = h
             }
             state = .streaming
-            if let on = obj["screenOn"] as? Bool { telemetry.screenOn = on }
+            if let on = obj["screenOn"] as? Bool {
+                telemetry.screenOn = on
+                if !on { physicalScreenOff = false }
+            }
+            if let off = obj["physicalScreenOff"] as? Bool {
+                physicalScreenOff = off
+            }
             if coordinatedVideo {
                 // Queue the channel and decoder first. Callbacks on the video
                 // channel can race ahead of auth_ok on the control channel.
@@ -1340,7 +1363,13 @@ final class WebRtcController: NSObject, ObservableObject {
             DashboardStore.shared.receive(data, for: device.id)
 
         case "lock_status":
-            if let on = obj["screenOn"] as? Bool { telemetry.screenOn = on }
+            if let on = obj["screenOn"] as? Bool {
+                telemetry.screenOn = on
+                if !on { physicalScreenOff = false }
+            }
+            if let off = obj["physicalScreenOff"] as? Bool {
+                physicalScreenOff = off
+            }
             updateLock(obj["lockState"] as? String,
                        screenOn: obj["screenOn"] as? Bool,
                        autoUnlockReady: obj["autoUnlockReady"] as? Bool)
@@ -1350,11 +1379,17 @@ final class WebRtcController: NSObject, ObservableObject {
             let status = SessionDiagnostics.sanitizeToken(obj["status"] as? String)
             let detail = SessionDiagnostics.sanitizeToken(obj["detail"] as? String)
             let on = obj["screenOn"] as? Bool
-            if let on { telemetry.screenOn = on }
+            if let on {
+                telemetry.screenOn = on
+                if !on { physicalScreenOff = false }
+            }
+            if let off = obj["physicalScreenOff"] as? Bool {
+                physicalScreenOff = off
+            }
             let combined = detail.isEmpty ? status : "\(status):\(detail)"
             diagnostics.lastUnlockStatus = combined
             diagnostics.record("unlock_\(combined)", at: uptime)
-            _ = autoUnlock.handleResult(request: reqId, status: status)
+            _ = autoUnlock.handleResult(request: reqId, status: status, detail: detail)
             updateLock(obj["lockState"] as? String,
                        screenOn: on,
                        autoUnlockReady: obj["autoUnlockReady"] as? Bool)
@@ -1432,6 +1467,11 @@ final class WebRtcController: NSObject, ObservableObject {
             telemetry.battery = (obj["battery"] as? Int) ?? telemetry.battery
             telemetry.charging = (obj["charging"] as? Bool) ?? telemetry.charging
             telemetry.screenOn = (obj["screenOn"] as? Bool) ?? telemetry.screenOn
+            if !telemetry.screenOn {
+                physicalScreenOff = false
+            } else if let off = obj["physicalScreenOff"] as? Bool {
+                physicalScreenOff = off
+            }
             if let sent = obj["framesSent"] as? Int { diagnostics.hostFramesSent = sent }
             if let ksent = obj["keyframesSent"] as? Int { diagnostics.hostKeyframesSent = ksent }
             let pongBackend = SessionDiagnostics.sanitizeToken(obj["backend"] as? String)

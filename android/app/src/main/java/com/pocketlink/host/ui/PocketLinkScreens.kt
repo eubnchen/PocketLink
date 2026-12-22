@@ -1488,6 +1488,36 @@ private fun AutoUnlockSettingsSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                            Text("解锁时熄灭本机屏幕", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = "熄灭物理背光后再自动输入，旁人看不到按键痕迹；若部分系统不支持可关闭恢复常规亮屏解锁",
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = status.stealthScreenOff,
+                            onCheckedChange = { vault.setStealthScreenOff(it) }
+                        )
+                    }
+
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(BorderColor.copy(alpha = 0.6f))
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
                             .clickable { showPinDialog = true }
                             .padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,

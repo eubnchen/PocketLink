@@ -28,7 +28,8 @@ enum class UnlockResultStatus(val wire: String) {
 
 data class UnlockExecutionResult(
     val status: UnlockResultStatus,
-    val detail: String = ""
+    val detail: String = "",
+    val physicalScreenOff: Boolean = false
 )
 
 internal data class KeyStroke(val keyCode: Int, val metaState: Int = 0)
@@ -122,9 +123,22 @@ internal class AutoUnlockEngine(
         val writer = awaitWriter(getWriter, isSessionActive, timeoutMs = 4_000L)
             ?: return UnlockExecutionResult(UnlockResultStatus.FAILED, "no_writer")
 
+        val wantStealth = vault.isStealthScreenOff()
+        var stealthActive = false
+
         // 1. Wake the display and wait until interactive.
         if (!powerManager.isInteractive) {
-            val woke = runCatching { synchronized(writer) { wake(writer) } }.isSuccess
+            val woke = runCatching {
+                synchronized(writer) {
+                    if (wantStealth) {
+                        // Wake logically without forcing physical backlight on first.
+                        writer.injectKeycode(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_WAKEUP)
+                        writer.injectKeycode(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_WAKEUP)
+                    } else {
+                        wake(writer)
+                    }
+                }
+            }.isSuccess
             if (!woke) return UnlockExecutionResult(UnlockResultStatus.FAILED, "wake_failed")
             val wakeStart = SystemClock.elapsedRealtime()
             val wakeDeadline = wakeStart + 2_400L
@@ -141,7 +155,7 @@ internal class AutoUnlockEngine(
             if (!powerManager.isInteractive) {
                 return UnlockExecutionResult(UnlockResultStatus.FAILED, "wake_timeout")
             }
-            delay(320L)
+            delay(260L)
         }
 
         if (!isSessionActive()) return UnlockExecutionResult(UnlockResultStatus.FAILED, "cancelled")
@@ -150,8 +164,32 @@ internal class AutoUnlockEngine(
             return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "after_wake")
         }
 
+        // Optional stealth mode: turn off the physical OLED panel while keeping Android interactive
+        // so onlookers cannot see any keyguard swipe or PIN key highlight.
+        if (wantStealth) {
+            val turnedOff = runCatching { synchronized(writer) { writer.setDisplayPower(false) } }.isSuccess
+            if (turnedOff) {
+                delay(120L)
+                if (powerManager.isInteractive) {
+                    stealthActive = true
+                } else {
+                    // OEM put the device back to sleep; immediately recover on lit screen (0 PIN attempts spent).
+                    Log.w(TAG, "Stealth display power-off caused sleep; falling back to standard lit unlock")
+                    runCatching { synchronized(writer) { wake(writer) } }
+                    val recoverDeadline = SystemClock.elapsedRealtime() + 1_800L
+                    while (isSessionActive() && !powerManager.isInteractive &&
+                        SystemClock.elapsedRealtime() < recoverDeadline
+                    ) {
+                        delay(50L)
+                    }
+                    delay(260L)
+                }
+            }
+        }
+
         // 2. Fast SIM PIN/PUK property guard before touching the screen.
         if (isSimPinRequired(backendId)) {
+            if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
             return UnlockExecutionResult(UnlockResultStatus.BLOCKED_SIM_PIN, "sim_prop")
         }
 
@@ -163,13 +201,21 @@ internal class AutoUnlockEngine(
             if (!isSessionActive()) return UnlockExecutionResult(UnlockResultStatus.FAILED, "cancelled")
             if (ScreenGuard.state(context) == LockState.OPEN) {
                 runCatching { writer.resetVideo() }
-                return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "unlocked_before_input")
+                return UnlockExecutionResult(
+                    UnlockResultStatus.UNLOCKED,
+                    if (stealthActive) "stealth_before_input" else "unlocked_before_input",
+                    physicalScreenOff = stealthActive
+                )
             }
             when (probe) {
-                is KeyguardUiProbeResult.BlockedSimPin ->
+                is KeyguardUiProbeResult.BlockedSimPin -> {
+                    if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
                     return UnlockExecutionResult(UnlockResultStatus.BLOCKED_SIM_PIN, probe.detail)
-                is KeyguardUiProbeResult.BlockedOverlay ->
+                }
+                is KeyguardUiProbeResult.BlockedOverlay -> {
+                    if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
                     return UnlockExecutionResult(UnlockResultStatus.BLOCKED_OVERLAY, probe.detail)
+                }
                 is KeyguardUiProbeResult.KeypadReady,
                 is KeyguardUiProbeResult.PasswordField -> break
                 else -> {
@@ -179,15 +225,23 @@ internal class AutoUnlockEngine(
                     if (!performSwipeUp(writer, width, height, startFrac, endFrac, stepDelay, isSessionActive)) {
                         return UnlockExecutionResult(UnlockResultStatus.FAILED, "swipe_failed")
                     }
-                    delay(if (swipeAttempt == 0) 520L else 620L)
+                    delay(if (swipeAttempt == 0) 500L else 600L)
                     if (ScreenGuard.state(context) == LockState.OPEN) {
                         runCatching { writer.resetVideo() }
-                        return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "swipe_unlocked")
+                        return UnlockExecutionResult(
+                            UnlockResultStatus.UNLOCKED,
+                            if (stealthActive) "stealth_swipe" else "swipe_unlocked",
+                            physicalScreenOff = stealthActive
+                        )
                     }
                     if (initialLock == LockState.SHOWING) {
                         if (awaitUnlocked(isSessionActive, timeoutMs = 500L)) {
                             runCatching { writer.resetVideo() }
-                            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "swipe_unlocked")
+                            return UnlockExecutionResult(
+                                UnlockResultStatus.UNLOCKED,
+                                if (stealthActive) "stealth_swipe" else "swipe_unlocked",
+                                physicalScreenOff = stealthActive
+                            )
                         }
                         if (swipeAttempt == 1) {
                             return UnlockExecutionResult(UnlockResultStatus.FAILED, "swipe_still_locked")
@@ -195,6 +249,19 @@ internal class AutoUnlockEngine(
                         continue
                     }
                     probe = probeKeyguardUi(backendId)
+                    // Zero-PIN-attempt fallback: if stealth screen-off blocked the swipe on this ROM,
+                    // turn the physical display back on before the second swipe attempt.
+                    if (swipeAttempt == 0 && stealthActive &&
+                        probe !is KeyguardUiProbeResult.KeypadReady &&
+                        probe !is KeyguardUiProbeResult.PasswordField &&
+                        probe !is KeyguardUiProbeResult.BlockedSimPin &&
+                        probe !is KeyguardUiProbeResult.BlockedOverlay
+                    ) {
+                        Log.w(TAG, "Stealth swipe did not reveal keypad ($probe); falling back to lit screen")
+                        stealthActive = false
+                        runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
+                        delay(220L)
+                    }
                 }
             }
         }
@@ -202,26 +269,38 @@ internal class AutoUnlockEngine(
         if (!isSessionActive()) return UnlockExecutionResult(UnlockResultStatus.FAILED, "cancelled")
         if (ScreenGuard.state(context) == LockState.OPEN) {
             runCatching { writer.resetVideo() }
-            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "unlocked_on_bouncer")
+            return UnlockExecutionResult(
+                UnlockResultStatus.UNLOCKED,
+                if (stealthActive) "stealth_bouncer" else "unlocked_on_bouncer",
+                physicalScreenOff = stealthActive
+            )
         }
 
         // 4. Execute a single credential entry based on verified UI structure.
         return when (val finalProbe = probe) {
-            is KeyguardUiProbeResult.BlockedSimPin ->
+            is KeyguardUiProbeResult.BlockedSimPin -> {
+                if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
                 UnlockExecutionResult(UnlockResultStatus.BLOCKED_SIM_PIN, finalProbe.detail)
-            is KeyguardUiProbeResult.BlockedOverlay ->
+            }
+            is KeyguardUiProbeResult.BlockedOverlay -> {
+                if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
                 UnlockExecutionResult(UnlockResultStatus.BLOCKED_OVERLAY, finalProbe.detail)
+            }
             is KeyguardUiProbeResult.KeypadReady ->
-                unlockWithVerifiedKeypad(writer, width, height, finalProbe, isSessionActive)
+                unlockWithVerifiedKeypad(writer, width, height, finalProbe, stealthActive, isSessionActive)
             is KeyguardUiProbeResult.PasswordField ->
-                unlockWithKeycodes(writer, finalProbe.pkg, isSessionActive)
-            is KeyguardUiProbeResult.NoKeypad ->
+                unlockWithKeycodes(writer, finalProbe.pkg, stealthActive, isSessionActive)
+            is KeyguardUiProbeResult.NoKeypad -> {
+                if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
                 UnlockExecutionResult(
                     UnlockResultStatus.FAILED,
                     "no_keypad_${finalProbe.detail}_${finalProbe.pkgs.take(18)}"
                 )
-            is KeyguardUiProbeResult.HelperError ->
+            }
+            is KeyguardUiProbeResult.HelperError -> {
+                if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
                 UnlockExecutionResult(UnlockResultStatus.FAILED, "ui_${finalProbe.detail}")
+            }
         }
     }
 
@@ -230,6 +309,7 @@ internal class AutoUnlockEngine(
         videoWidth: Int,
         videoHeight: Int,
         keypad: KeyguardUiProbeResult.KeypadReady,
+        stealthActive: Boolean,
         isSessionActive: () -> Boolean
     ): UnlockExecutionResult {
         val (fullPhysW, fullPhysH) = resolvePhysicalDimensions()
@@ -246,13 +326,20 @@ internal class AutoUnlockEngine(
         } ?: return UnlockExecutionResult(UnlockResultStatus.NOT_CONFIGURED, "decrypt_unavailable")
 
         if (!modeResult) {
+            if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
             return UnlockExecutionResult(UnlockResultStatus.FAILED, "tap_failed")
         }
+
+        val prefix = if (stealthActive) "stealth_" else "keypad_"
 
         // Auto-confirm numeric PINs (standard on 4/6-digit HyperOS lockscreens).
         if (awaitUnlocked(isSessionActive, timeoutMs = 800L)) {
             runCatching { writer.resetVideo() }
-            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "keypad_auto")
+            return UnlockExecutionResult(
+                UnlockResultStatus.UNLOCKED,
+                "${prefix}auto",
+                physicalScreenOff = stealthActive
+            )
         }
 
         // Manual-confirm PINs: tap the verified confirm/OK button once, else send one Enter.
@@ -270,27 +357,41 @@ internal class AutoUnlockEngine(
             }
             if (awaitUnlocked(isSessionActive, timeoutMs = 1_100L)) {
                 runCatching { writer.resetVideo() }
-                return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "keypad_confirm")
+                return UnlockExecutionResult(
+                    UnlockResultStatus.UNLOCKED,
+                    "${prefix}confirm",
+                    physicalScreenOff = stealthActive
+                )
             }
         }
 
-        Log.w(TAG, "Keypad auto-unlock finished but device remains locked (pkg=${keypad.pkg})")
-        return UnlockExecutionResult(UnlockResultStatus.PIN_REJECTED, "keypad_${keypad.pkg}")
+        if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
+        Log.w(TAG, "Keypad auto-unlock finished but device remains locked (pkg=${keypad.pkg}, stealth=$stealthActive)")
+        return UnlockExecutionResult(UnlockResultStatus.PIN_REJECTED, "${prefix}${keypad.pkg}")
     }
 
     private suspend fun unlockWithKeycodes(
         writer: ScrcpyControlWriter,
         pkg: String,
+        stealthActive: Boolean,
         isSessionActive: () -> Boolean
     ): UnlockExecutionResult {
         val injected = vault.withDecryptedPin { pinChars ->
             injectCredentialKeycodes(writer, pinChars, isSessionActive)
         } ?: return UnlockExecutionResult(UnlockResultStatus.NOT_CONFIGURED, "decrypt_unavailable")
 
-        if (!injected) return UnlockExecutionResult(UnlockResultStatus.FAILED, "inject_failed")
+        if (!injected) {
+            if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
+            return UnlockExecutionResult(UnlockResultStatus.FAILED, "inject_failed")
+        }
+        val prefix = if (stealthActive) "stealth_key_" else "key_"
         if (awaitUnlocked(isSessionActive, timeoutMs = 650L)) {
             runCatching { writer.resetVideo() }
-            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "key_auto")
+            return UnlockExecutionResult(
+                UnlockResultStatus.UNLOCKED,
+                "${prefix}auto",
+                physicalScreenOff = stealthActive
+            )
         }
         if (isSessionActive() && ScreenGuard.state(context) == LockState.AUTH_REQUIRED) {
             runCatching {
@@ -301,10 +402,18 @@ internal class AutoUnlockEngine(
             }
             if (awaitUnlocked(isSessionActive, timeoutMs = 1_000L)) {
                 runCatching { writer.resetVideo() }
-                return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "key_enter")
+                return UnlockExecutionResult(
+                    UnlockResultStatus.UNLOCKED,
+                    "${prefix}enter",
+                    physicalScreenOff = stealthActive
+                )
             }
         }
-        return UnlockExecutionResult(UnlockResultStatus.PIN_REJECTED, "pwd_$pkg")
+        if (stealthActive) runCatching { synchronized(writer) { writer.setDisplayPower(true) } }
+        return UnlockExecutionResult(
+            UnlockResultStatus.PIN_REJECTED,
+            if (stealthActive) "stealth_pwd_$pkg" else "pwd_$pkg"
+        )
     }
 
     private suspend fun isSimPinRequired(backendId: String): Boolean {
@@ -445,7 +554,7 @@ internal class AutoUnlockEngine(
             if (ScreenGuard.state(context) == LockState.OPEN) return@runCatching true
             val pt = keypad.digits[ch] ?: return@runCatching false
             if (!tapPoint(writer, pt, physW, physH, videoW, videoH)) return@runCatching false
-            Thread.sleep(95L)
+            Thread.sleep(68L)
         }
         true
     }.getOrDefault(false)
@@ -463,7 +572,7 @@ internal class AutoUnlockEngine(
         synchronized(writer) {
             writer.injectTouch(MotionEvent.ACTION_DOWN, TAP_POINTER_ID, sx, sy, videoW, videoH, 0xFFFF)
         }
-        Thread.sleep(38L)
+        Thread.sleep(24L)
         synchronized(writer) {
             writer.injectTouch(MotionEvent.ACTION_UP, TAP_POINTER_ID, sx, sy, videoW, videoH, 0)
         }
