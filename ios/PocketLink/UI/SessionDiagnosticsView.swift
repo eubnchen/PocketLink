@@ -80,8 +80,8 @@ struct SessionDiagnosticsView: View {
 
     private var powerLabel: String {
         switch controller.screen.screenOn {
-        case true: return "亮屏"
-        case false: return "息屏"
+        case true?: return "亮屏"
+        case false?: return "息屏"
         case nil: return "未知"
         }
     }

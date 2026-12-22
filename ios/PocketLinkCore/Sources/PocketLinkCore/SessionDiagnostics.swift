@@ -54,23 +54,29 @@ public struct SessionDiagnostics: Equatable, Sendable {
         }
     }
 
-    /// Keep only compact allowlisted diagnostic tokens (lowercase ASCII, digits, `_`, `-`, `:`, `.`).
+    /// Keep only compact allowlisted diagnostic tokens (ASCII alphanumerics, `_`, `-`, `:`, `.`).
     public static func sanitizeToken(_ raw: String?) -> String {
         guard let raw, !raw.isEmpty else { return "" }
-        let filtered = raw.unicodeScalars.filter { scalar in
-            (scalar.value >= 48 && scalar.value <= 57) || // 0-9
-            (scalar.value >= 65 && scalar.value <= 90) || // A-Z
-            (scalar.value >= 97 && scalar.value <= 122) || // a-z
-            scalar == "_" || scalar == "-" || scalar == ":" || scalar == "."
+        var out = ""
+        out.reserveCapacity(min(raw.utf8.count, 40))
+        for byte in raw.utf8 {
+            let isDigit = byte >= 48 && byte <= 57
+            let isUpper = byte >= 65 && byte <= 90
+            let isLower = byte >= 97 && byte <= 122
+            let isPunct = byte == 95 || byte == 45 || byte == 58 || byte == 46
+            if isDigit || isUpper || isLower || isPunct {
+                out.append(Character(UnicodeScalar(byte)))
+                if out.count >= 40 { break }
+            }
         }
-        return String(filtered.prefix(40).map(Character.init))
+        return out
     }
 
     public func formattedSummary(appVersion: String) -> String {
         let powerText: String
         switch screenOn {
-        case true: powerText = "on"
-        case false: powerText = "off"
+        case true?: powerText = "on"
+        case false?: powerText = "off"
         case nil: powerText = "unknown"
         }
         var lines: [String] = [
