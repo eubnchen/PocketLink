@@ -77,6 +77,7 @@ public final class KeyguardUiHelper {
 
             if (first.digits.size() == 10) {
                 Thread.sleep(STABILITY_DELAY_MS);
+                clearAutomationCache(uiAutomation);
                 Snapshot second = captureSnapshot(uiAutomation);
                 if (second.blockedStatus != null) {
                     emitStatus(second.blockedStatus, second.blockedDetail, second);
@@ -97,8 +98,9 @@ public final class KeyguardUiHelper {
 
             emitStatus("NO_KEYPAD", "digits_" + first.digits.size(), first);
         } catch (Throwable t) {
+            Throwable root = t.getCause() != null ? t.getCause() : t;
             System.out.println("STATUS=HELPER_ERROR");
-            System.out.println("DETAIL=" + sanitize(t.getClass().getSimpleName()));
+            System.out.println("DETAIL=" + sanitize(root.getClass().getSimpleName()));
             System.out.println(END_MARKER);
             System.out.flush();
         } finally {
@@ -128,9 +130,18 @@ public final class KeyguardUiHelper {
         Object connection = connCtor.newInstance();
 
         Class<?> connInterface = Class.forName("android.app.IUiAutomationConnection");
-        Constructor<UiAutomation> uiCtor = UiAutomation.class.getDeclaredConstructor(Looper.class, connInterface);
-        uiCtor.setAccessible(true);
-        UiAutomation automation = uiCtor.newInstance(looper, connection);
+        UiAutomation automation;
+        try {
+            Constructor<UiAutomation> uiCtor = UiAutomation.class.getDeclaredConstructor(Looper.class, connInterface);
+            uiCtor.setAccessible(true);
+            automation = uiCtor.newInstance(looper, connection);
+        } catch (NoSuchMethodException e) {
+            // Android 15+ multi-display constructor: UiAutomation(int displayId, Looper, IUiAutomationConnection)
+            Constructor<UiAutomation> multiDisplayCtor =
+                    UiAutomation.class.getDeclaredConstructor(int.class, Looper.class, connInterface);
+            multiDisplayCtor.setAccessible(true);
+            automation = multiDisplayCtor.newInstance(0, looper, connection);
+        }
 
         try {
             Method connectWithFlags = UiAutomation.class.getDeclaredMethod("connect", int.class);
@@ -150,6 +161,14 @@ public final class KeyguardUiHelper {
             automation.setServiceInfo(info);
         }
         return automation;
+    }
+
+    private static void clearAutomationCache(UiAutomation automation) {
+        try {
+            Method clearCache = UiAutomation.class.getMethod("clearCache");
+            clearCache.invoke(automation);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static Snapshot captureSnapshot(UiAutomation automation) {
@@ -250,7 +269,8 @@ public final class KeyguardUiHelper {
                 node.getBoundsInScreen(bounds);
                 int w = bounds.width();
                 int h = bounds.height();
-                if (w >= 24 && h >= 24 && (snap.screenWidth <= 0 || w <= snap.screenWidth / 2)) {
+                if (bounds.left >= 0 && bounds.top >= 0 && w >= 24 && h >= 24
+                        && (snap.screenWidth <= 0 || w <= snap.screenWidth / 2)) {
                     Character digit = detectDigit(text, desc, viewId, node);
                     if (digit != null && !snap.digits.containsKey(digit)) {
                         snap.digits.put(digit, new Point(bounds.centerX(), bounds.centerY()));
@@ -283,33 +303,59 @@ public final class KeyguardUiHelper {
     }
 
     private static Character detectDigit(String text, String desc, String viewId, AccessibilityNodeInfo node) {
-        // 1. Check standard AOSP / HyperOS / OEM key view IDs first (e.g. key0..key9, digit_0..9)
-        if (!viewId.isEmpty()) {
-            String lowerId = viewId.toLowerCase(Locale.US);
-            int slash = lowerId.lastIndexOf('/');
-            String localId = slash >= 0 ? lowerId.substring(slash + 1) : lowerId;
-            if (localId.length() >= 4 && localId.length() <= 14) {
-                char last = localId.charAt(localId.length() - 1);
-                if (last >= '0' && last <= '9') {
-                    String prefix = localId.substring(0, localId.length() - 1);
-                    if (prefix.equals("key") || prefix.equals("key_")
-                            || prefix.equals("digit") || prefix.equals("digit_")
-                            || prefix.equals("num") || prefix.equals("num_")
-                            || prefix.equals("btn") || prefix.equals("btn_")
-                            || prefix.equals("pin_key") || prefix.equals("pin_key_")) {
-                        return last;
-                    }
-                }
-            }
-        }
+        // 1. Check standard AOSP / HyperOS / OEM key view IDs first (e.g. key0..key9, digit_0..9, zero..nine)
+        Character fromId = parseDigitViewId(viewId);
+        if (fromId != null) return fromId;
 
         // 2. Check exact single-digit label or T9 digit+letters label ("2" or "2 ABC" / "2\nABC")
-        if (!node.isClickable() && !isAncestorClickable(node, 3)) {
+        if (!node.isClickable() && !isAncestorClickable(node, 5)) {
             return null;
         }
         Character fromDesc = parseDigitLabel(desc);
         if (fromDesc != null) return fromDesc;
         return parseDigitLabel(text);
+    }
+
+    private static Character parseDigitViewId(String viewId) {
+        if (viewId == null || viewId.isEmpty()) return null;
+        String lowerId = viewId.toLowerCase(Locale.US);
+        int slash = lowerId.lastIndexOf('/');
+        String localId = slash >= 0 ? lowerId.substring(slash + 1) : lowerId;
+        if (localId.contains("clock") || localId.contains("time") || localId.contains("date")
+                || localId.contains("battery") || localId.contains("hour") || localId.contains("min")
+                || localId.contains("sec") || localId.contains("notification") || localId.contains("sim")) {
+            return null;
+        }
+        if (localId.length() >= 4 && localId.length() <= 20) {
+            char last = localId.charAt(localId.length() - 1);
+            if (last >= '0' && last <= '9') {
+                String prefix = localId.substring(0, localId.length() - 1);
+                if (prefix.endsWith("key") || prefix.endsWith("key_")
+                        || prefix.endsWith("digit") || prefix.endsWith("digit_")
+                        || prefix.endsWith("num") || prefix.endsWith("num_")
+                        || prefix.endsWith("number") || prefix.endsWith("number_")
+                        || prefix.endsWith("numeric") || prefix.endsWith("numeric_")
+                        || prefix.endsWith("btn") || prefix.endsWith("btn_")
+                        || prefix.endsWith("pin") || prefix.endsWith("pin_")) {
+                    return last;
+                }
+            }
+        }
+        String normalized = localId.startsWith("key_") ? localId.substring(4)
+                : (localId.startsWith("pin_") ? localId.substring(4) : localId);
+        switch (normalized) {
+            case "zero": return '0';
+            case "one": return '1';
+            case "two": return '2';
+            case "three": return '3';
+            case "four": return '4';
+            case "five": return '5';
+            case "six": return '6';
+            case "seven": return '7';
+            case "eight": return '8';
+            case "nine": return '9';
+            default: return null;
+        }
     }
 
     private static Character parseDigitLabel(String raw) {

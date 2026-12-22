@@ -7,6 +7,7 @@ import android.os.UserManager
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.WindowManager
 import com.pocketlink.host.activation.ActivationManager
 import com.pocketlink.host.crypto.AutoUnlockVault
 import com.pocketlink.host.scrcpy.ScrcpyControlWriter
@@ -87,9 +88,13 @@ internal class AutoUnlockEngine(
         private const val SWIPE_POINTER_ID = 0x504C_0001L
         private const val TAP_POINTER_ID = 0x504C_0002L
         private const val SIM_STATE_CMD = "printf 'SIM=%s\\n__PL_END__\\n' \"$(getprop gsm.sim.state 2>/dev/null)\""
+        private const val SHELL_WAKE_CMD = "input keyevent 224 2>/dev/null; printf '\\n__PL_END__\\n'"
+        private const val UI_DUMP_CMD =
+            "uiautomator dump /data/local/tmp/pl_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/pl_ui.xml 2>/dev/null; rm -f /data/local/tmp/pl_ui.xml; printf '\\n__PL_END__\\n'"
     }
 
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
     private val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
 
     suspend fun executeUnlock(
@@ -121,10 +126,16 @@ internal class AutoUnlockEngine(
         if (!powerManager.isInteractive) {
             val woke = runCatching { synchronized(writer) { wake(writer) } }.isSuccess
             if (!woke) return UnlockExecutionResult(UnlockResultStatus.FAILED, "wake_failed")
-            val wakeDeadline = SystemClock.elapsedRealtime() + 2_200L
+            val wakeStart = SystemClock.elapsedRealtime()
+            val wakeDeadline = wakeStart + 2_400L
+            var shellWakeTried = false
             while (isSessionActive() && !powerManager.isInteractive &&
                 SystemClock.elapsedRealtime() < wakeDeadline
             ) {
+                if (!shellWakeTried && SystemClock.elapsedRealtime() - wakeStart >= 900L) {
+                    shellWakeTried = true
+                    runCatching { activationManager.runShellCommand(backendId, SHELL_WAKE_CMD, 1_200L) }
+                }
                 delay(50L)
             }
             if (!powerManager.isInteractive) {
@@ -221,8 +232,9 @@ internal class AutoUnlockEngine(
         keypad: KeyguardUiProbeResult.KeypadReady,
         isSessionActive: () -> Boolean
     ): UnlockExecutionResult {
-        val physW = if (keypad.screenWidth >= 200) keypad.screenWidth else resolvePhysicalDimensions().first
-        val physH = if (keypad.screenHeight >= 200) keypad.screenHeight else resolvePhysicalDimensions().second
+        val (fullPhysW, fullPhysH) = resolvePhysicalDimensions()
+        val physW = maxOf(fullPhysW, keypad.screenWidth)
+        val physH = maxOf(fullPhysH, keypad.screenHeight)
 
         val modeResult = vault.withDecryptedPin { pinChars ->
             val allDigits = pinChars.all { it in '0'..'9' }
@@ -304,17 +316,45 @@ internal class AutoUnlockEngine(
 
     private suspend fun probeKeyguardUi(backendId: String): KeyguardUiProbeResult {
         val apkPath = context.applicationInfo.sourceDir
-        if (apkPath.isNullOrBlank()) {
-            return KeyguardUiProbeResult.HelperError("no_apk_path")
+        if (!apkPath.isNullOrBlank()) {
+            val escaped = apkPath.replace("'", "'\\''")
+            val cmd = "CLASSPATH='$escaped' app_process / com.pocketlink.host.shell.KeyguardUiHelper 2>&1; printf '\\n__PL_END__\\n'"
+            val output = runCatching {
+                activationManager.runShellCommand(backendId, cmd, 4_500L)
+            }.getOrNull()
+            val parsed = KeyguardUiProbeParser.parse(output)
+            Log.i(TAG, "KeyguardUiHelper result=$parsed")
+            if (parsed !is KeyguardUiProbeResult.HelperError) {
+                return parsed
+            }
+            Log.w(TAG, "KeyguardUiHelper failed (${parsed.detail}), falling back to uiautomator dump")
         }
-        val escaped = apkPath.replace("'", "'\\''")
-        val cmd = "CLASSPATH='$escaped' app_process / com.pocketlink.host.shell.KeyguardUiHelper 2>&1; printf '\\n__PL_END__\\n'"
-        val output = runCatching {
-            activationManager.runShellCommand(backendId, cmd, 4_500L)
+        return probeViaUiAutomatorDump(backendId)
+    }
+
+    private suspend fun probeViaUiAutomatorDump(backendId: String): KeyguardUiProbeResult {
+        val (physW, physH) = resolvePhysicalDimensions()
+        val firstXml = runCatching {
+            activationManager.runShellCommand(backendId, UI_DUMP_CMD, 4_000L)
         }.getOrNull()
-        val parsed = KeyguardUiProbeParser.parse(output)
-        Log.i(TAG, "KeyguardUiHelper result=$parsed")
-        return parsed
+        val first = KeyguardUiProbeParser.parseUiAutomatorXml(firstXml, physW, physH)
+        if (first !is KeyguardUiProbeResult.KeypadReady) {
+            Log.i(TAG, "UiAutomator fallback result=$first")
+            return first
+        }
+        delay(140L)
+        val secondXml = runCatching {
+            activationManager.runShellCommand(backendId, UI_DUMP_CMD, 4_000L)
+        }.getOrNull()
+        val second = KeyguardUiProbeParser.parseUiAutomatorXml(secondXml, physW, physH)
+        if (second !is KeyguardUiProbeResult.KeypadReady) {
+            return second
+        }
+        if (!KeyguardUiProbeParser.isLayoutStable(first.digits, second.digits)) {
+            return KeyguardUiProbeResult.NoKeypad("xml_unstable", second.pkg)
+        }
+        Log.i(TAG, "UiAutomator fallback verified stable keypad pkg=${second.pkg}")
+        return second
     }
 
     private suspend fun awaitWriter(
@@ -346,6 +386,10 @@ internal class AutoUnlockEngine(
     }
 
     private fun resolvePhysicalDimensions(): Pair<Int, Int> {
+        val bounds = runCatching { windowManager?.maximumWindowMetrics?.bounds }.getOrNull()
+        if (bounds != null && bounds.width() >= 200 && bounds.height() >= 200) {
+            return bounds.width() to bounds.height()
+        }
         val metrics = context.resources.displayMetrics
         return metrics.widthPixels.coerceAtLeast(720) to metrics.heightPixels.coerceAtLeast(1280)
     }

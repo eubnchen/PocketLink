@@ -67,6 +67,14 @@ struct LockStatusCheckTests {
             let accepted = await check.confirm(current) { _ in Issue.record("Missing fresh lock frame") }
             #expect(!accepted)
         }
+        // Auto-unlock allows confirmed FLAG_SECURE black PIN screens when requireVisiblePicture is false.
+        let blackPin = status("auth_required", true, black: true)
+        #expect(blackPin.canAutoUnlock)
+        let allowed = await check.confirm(blackPin, requireVisiblePicture: false) { token in
+            check.receive(token, screen: blackPin)
+        }
+        #expect(allowed)
+        #expect(!status("open", true, black: true).canAutoUnlock)
     }
 
     @Test func lockingOverAnOpenDesktopDiscardsCachedFrame() {

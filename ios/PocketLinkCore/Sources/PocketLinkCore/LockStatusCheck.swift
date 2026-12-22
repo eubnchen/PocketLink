@@ -8,6 +8,7 @@ public final class LockStatusCheck {
         let token: Int64
         let screenOn: Bool
         let lock: RemoteScreenStatus.Lock
+        let requireVisiblePicture: Bool
         let deadline: ContinuousClock.Instant
         let result: CheckedContinuation<Bool, Never>
     }
@@ -22,15 +23,27 @@ public final class LockStatusCheck {
 
     public var isPending: Bool { pending != nil }
 
-    public func confirm(_ screen: RemoteScreenStatus, send: (Int64) -> Void) async -> Bool {
-        guard screen.canCheckLock, let lock = screen.lock, let screenOn = screen.screenOn, !Task.isCancelled else { return false }
+    public func confirm(
+        _ screen: RemoteScreenStatus,
+        requireVisiblePicture: Bool = true,
+        send: (Int64) -> Void
+    ) async -> Bool {
+        let eligible = requireVisiblePicture ? screen.canCheckLock : screen.canAutoUnlock
+        guard eligible, let lock = screen.lock, let screenOn = screen.screenOn, !Task.isCancelled else { return false }
         cancel()
         let token = Int64.random(in: -9_000_000_000_000 ... -1)
         let deadline = ContinuousClock.now.advanced(by: timeout)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { result in
                 guard !Task.isCancelled else { return result.resume(returning: false) }
-                pending = Request(token: token, screenOn: screenOn, lock: lock, deadline: deadline, result: result)
+                pending = Request(
+                    token: token,
+                    screenOn: screenOn,
+                    lock: lock,
+                    requireVisiblePicture: requireVisiblePicture,
+                    deadline: deadline,
+                    result: result
+                )
                 timer = Task { [weak self] in
                     do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
                     self?.finish(token, accepted: false)
@@ -50,7 +63,8 @@ public final class LockStatusCheck {
 
     public func receive(_ token: Int64, screen: RemoteScreenStatus) {
         guard let pending, pending.token == token else { return }
-        finish(token, accepted: isWaiting(for: token) && screen.canCheckLock &&
+        let eligible = pending.requireVisiblePicture ? screen.canCheckLock : screen.canAutoUnlock
+        finish(token, accepted: isWaiting(for: token) && eligible &&
                screen.lock == pending.lock && screen.screenOn == pending.screenOn)
     }
 

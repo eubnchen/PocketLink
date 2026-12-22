@@ -106,6 +106,8 @@ final class WebRtcController: NSObject, ObservableObject {
     private var lastPictureWasProtected = false
     private var loggedFirstFrame = false
     private var foreground = false
+    private var inBackground = false
+    private var privacySuspended = false
     private var touches: [Int32: (Double, Double)] = [:]
     private let videoQueue = DispatchQueue(label: "com.pocketlink.ios.video.ingest", qos: .userInteractive)
     private var dcAuthenticated = false
@@ -226,6 +228,7 @@ final class WebRtcController: NSObject, ObservableObject {
     func disconnect(sendBye: Bool = true) {
         running = false
         lastPictureWasProtected = false
+        privacySuspended = false
         retryTask?.cancel()
         retryTask = nil
         closeTransport(sendBye: sendBye)
@@ -407,17 +410,30 @@ final class WebRtcController: NSObject, ObservableObject {
         dcAuthenticated && state == .streaming && foreground && screen.acceptsInput
     }
 
-    func setPrivacy(foreground: Bool, reference: Bool) {
-        let changed = self.foreground != foreground || wantsReference != reference
+    func setPrivacy(foreground: Bool, inBackground: Bool = false, reference: Bool) {
+        let refChanged = wantsReference != reference
+        let fgChanged = self.foreground != foreground
         self.foreground = foreground
+        self.inBackground = inBackground
         wantsReference = reference
+        let biometricBounce = !inBackground && (lockApproval.phase == .verifying || autoUnlock.inProgress)
         if !foreground {
             cancelTouches()
+            if biometricBounce {
+                return
+            }
+            privacySuspended = true
             cancelConnectionWake()
+            if fgChanged || refChanged {
+                configureMonitor()
+            }
+            return
         }
-        guard changed else { return }
+        let wasSuspended = privacySuspended
+        privacySuspended = false
+        guard wasSuspended || refChanged else { return }
         configureMonitor()
-        if foreground && dcAuthenticated {
+        if dcAuthenticated {
             if health.interrupted {
                 recoveryProbe = nil
                 checkRecoveredTransport()
@@ -498,6 +514,10 @@ final class WebRtcController: NSObject, ObservableObject {
         diagnostics.screenOn = screen.screenOn
         diagnostics.waitingForPicture = screen.waitingForPicture
         diagnostics.black = screen.black
+        diagnostics.lockCheckEnabled = checkAndroidLock
+        if dcAuthenticated {
+            diagnostics.autoUnlockHostReady = autoUnlock.hostReady
+        }
         videoQueue.async { [weak self, feed] in
             let chunks = feed.chunksReceived
             let assembled = feed.framesAssembled
@@ -518,7 +538,11 @@ final class WebRtcController: NSObject, ObservableObject {
         snapshot.screenOn = screen.screenOn
         snapshot.waitingForPicture = screen.waitingForPicture
         snapshot.black = screen.black
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.8"
+        snapshot.lockCheckEnabled = checkAndroidLock
+        if dcAuthenticated {
+            snapshot.autoUnlockHostReady = autoUnlock.hostReady
+        }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.4.2"
         return snapshot.formattedSummary(appVersion: version)
     }
 
@@ -585,6 +609,9 @@ final class WebRtcController: NSObject, ObservableObject {
         let old = screen.lock
         let previousReady = autoUnlock.hostReady
         autoUnlock.updateHostReady(autoUnlockReady)
+        if let autoUnlockReady {
+            diagnostics.autoUnlockHostReady = autoUnlockReady
+        }
         let allowedInput = screen.acceptsInput
         let previousOn = screen.screenOn
         let refresh = screen.updateLock(value, screenOn: screenOn)
@@ -657,10 +684,22 @@ final class WebRtcController: NSObject, ObservableObject {
         }
     }
 
+    var canVerifyCurrentLock: Bool {
+        autoUnlock.shouldOfferFaceId(lock: screen.lock) ? screen.canAutoUnlock : screen.canCheckLock
+    }
+
+    var canOfferManualFaceIdUnlock: Bool {
+        checkAndroidLock && state == .streaming && dcAuthenticated &&
+            autoUnlock.shouldOfferFaceId(lock: screen.lock) && screen.canAutoUnlock &&
+            lockApproval.phase != .verifying && lockApproval.phase != .ready
+    }
+
     /// Triggered by authenticated Android lock state, independently of any dialog.
     func verifyLock(_ challenge: UUID, retry: Bool) async {
+        let useAutoUnlock = autoUnlock.shouldOfferFaceId(lock: screen.lock)
+        let canVerify = useAutoUnlock ? screen.canAutoUnlock : screen.canCheckLock
         guard checkAndroidLock, foreground, state == .streaming, dcAuthenticated,
-              screen.canCheckLock, lockApproval.id == challenge, !Task.isCancelled, !beforePrompt.isPending,
+              canVerify, lockApproval.id == challenge, !Task.isCancelled, !beforePrompt.isPending,
               lockApproval.phase == .ready || (retry && lockApproval.phase == .cancelled),
               !connectionWake.wakeSent, !connectionWake.pending else { return }
         let initialPower = screen.screenOn
@@ -669,20 +708,30 @@ final class WebRtcController: NSObject, ObservableObject {
         if !retry && initialPower == true {
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
         }
-        guard foreground, dcAuthenticated, state == .streaming, screen.canCheckLock,
+        let stillEligible = useAutoUnlock ? screen.canAutoUnlock : screen.canCheckLock
+        guard foreground, dcAuthenticated, state == .streaming, stillEligible,
               lockApproval.id == challenge, screen.lock == initialLock, screen.screenOn == initialPower,
               !Task.isCancelled else { return }
-        let confirmed = await beforePrompt.confirm(screen) { [weak self] token in
+        let confirmed = await beforePrompt.confirm(
+            screen,
+            requireVisiblePicture: !useAutoUnlock
+        ) { [weak self] token in
             self?.sendControlJson(["t": "ping", "ts": token])
         }
+        let postConfirmEligible = useAutoUnlock ? screen.canAutoUnlock : screen.canCheckLock
         guard !Task.isCancelled, foreground, state == .streaming, dcAuthenticated,
-              checkAndroidLock, lockApproval.id == challenge, screen.canCheckLock,
+              checkAndroidLock, lockApproval.id == challenge, postConfirmEligible,
               screen.screenOn == initialPower, screen.lock == initialLock,
               !connectionWake.wakeSent, !connectionWake.pending
-        else { return }
+        else {
+            diagnostics.record("verify_confirm_abort", at: uptime)
+            return
+        }
         guard confirmed else {
             lockApproval.confirmationTimedOut(id: challenge)
-            lockNotice = "未确认安卓锁屏状态。可轻点右上角重试。"
+            diagnostics.lastUnlockStatus = "confirm_timeout"
+            diagnostics.record("verify_confirm_fail", at: uptime)
+            lockNotice = "未确认安卓锁屏状态。可轻点下方重试。"
             return
         }
         guard lockApproval.begin(id: challenge, foreground: foreground, retry: retry) else { return }
@@ -690,33 +739,46 @@ final class WebRtcController: NSObject, ObservableObject {
         let reason = autoUnlock.shouldOfferFaceId(lock: screen.lock)
             ? "验证\(ControlAccess.name)以解锁 \(device.name)"
             : (screen.screenOn == false ? "验证身份以唤醒 \(device.name)" : "验证身份以请求收起 \(device.name) 的锁屏")
-        let accepted = await ControlAccess.verify(reason: reason)
-        // The system sheet can return its result just before the scene becomes active.
-        if accepted {
-            for _ in 0..<20 where !foreground && !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(50))
-            }
+        diagnostics.lastUnlockStatus = "faceid_prompt"
+        diagnostics.record("faceid_prompt", at: uptime)
+        let authResult = await ControlAccess.verifyDetailed(reason: reason)
+        if !authResult.accepted {
+            let code = SessionDiagnostics.sanitizeToken(authResult.errorCode ?? "cancelled")
+            diagnostics.lastUnlockStatus = "faceid_\(code)"
+            diagnostics.record("faceid_fail:\(code)", at: uptime)
+            _ = lockApproval.finish(id: challenge, verified: false)
+            return
         }
-        let valid = accepted && foreground && !Task.isCancelled && state == .streaming &&
-            dcAuthenticated && (screen.lock == .authenticationRequired || screen.lock == .showing)
-        guard lockApproval.finish(id: challenge, verified: valid) else { return }
+        diagnostics.record("faceid_ok", at: uptime)
+        // Briefly let the Face ID overlay finish animating back to active without aborting if it takes slightly longer.
+        for _ in 0..<30 {
+            if foreground || inBackground || Task.isCancelled { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let abortReason: String?
+        if inBackground {
+            abortReason = "background"
+        } else if Task.isCancelled {
+            abortReason = "cancelled"
+        } else if state != .streaming {
+            abortReason = "not_streaming"
+        } else if !dcAuthenticated {
+            abortReason = "not_auth"
+        } else if screen.lock != .authenticationRequired && screen.lock != .showing {
+            abortReason = "lock_\(screen.lock?.rawValue ?? "nil")"
+        } else {
+            abortReason = nil
+        }
+        let valid = abortReason == nil
+        guard lockApproval.finish(id: challenge, verified: valid) else {
+            let tag = abortReason ?? "approval_finish"
+            diagnostics.lastUnlockStatus = "abort_\(tag)"
+            diagnostics.record("verify_abort:\(tag)", at: uptime)
+            return
+        }
 
         if autoUnlock.shouldOfferFaceId(lock: screen.lock) {
-            let reqId = UUID().uuidString.lowercased()
-            guard autoUnlock.beginRequest(id: reqId) else { return }
-            lockNotice = "\(ControlAccess.name)已通过，正在解锁 \(device.name)…"
-            diagnostics.lastUnlockStatus = "sending"
-            diagnostics.record("unlock_send", at: uptime)
-            sendControlJson(["t": "unlock_device", "request": reqId])
-            followLockTransition()
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(12))
-                guard let self, self.autoUnlock.activeRequestId == reqId else { return }
-                self.diagnostics.lastUnlockStatus = "timeout"
-                self.diagnostics.record("unlock_timeout", at: self.uptime)
-                _ = self.autoUnlock.handleResult(request: reqId, status: "timeout")
-                self.lockNotice = self.autoUnlock.banner?.message
-            }
+            dispatchAutoUnlock()
             return
         }
 
@@ -734,6 +796,80 @@ final class WebRtcController: NSObject, ObservableObject {
             guard let self, self.lockProbe == timestamp else { return }
             self.cancelConnectionWake()
             self.lockNotice = "未收到锁屏确认，请检查安卓手机。"
+        }
+    }
+
+    /// Explicit user tap to retry or start Face ID unlock while Android remains locked.
+    func triggerManualFaceIdUnlock() async {
+        if let id = lockApproval.id, lockApproval.phase == .cancelled {
+            await verifyLock(id, retry: true)
+            return
+        }
+        guard canOfferManualFaceIdUnlock, !beforePrompt.isPending else { return }
+        let initialPower = screen.screenOn
+        let initialLock = screen.lock
+        let confirmed = await beforePrompt.confirm(
+            screen,
+            requireVisiblePicture: false
+        ) { [weak self] token in
+            self?.sendControlJson(["t": "ping", "ts": token])
+        }
+        guard confirmed, !Task.isCancelled, !inBackground, state == .streaming, dcAuthenticated,
+              screen.lock == initialLock, screen.screenOn == initialPower,
+              autoUnlock.shouldOfferFaceId(lock: screen.lock) else {
+            diagnostics.lastUnlockStatus = "manual_confirm_fail"
+            diagnostics.record("manual_confirm_fail", at: uptime)
+            lockNotice = "未确认安卓锁屏状态，请稍后重试。"
+            return
+        }
+        diagnostics.lastUnlockStatus = "faceid_prompt"
+        diagnostics.record("faceid_prompt_manual", at: uptime)
+        let authResult = await ControlAccess.verifyDetailed(reason: "验证\(ControlAccess.name)以解锁 \(device.name)")
+        guard authResult.accepted else {
+            let code = SessionDiagnostics.sanitizeToken(authResult.errorCode ?? "cancelled")
+            diagnostics.lastUnlockStatus = "faceid_\(code)"
+            diagnostics.record("faceid_fail:\(code)", at: uptime)
+            return
+        }
+        diagnostics.record("faceid_ok", at: uptime)
+        for _ in 0..<30 {
+            if foreground || inBackground || Task.isCancelled { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard !inBackground, !Task.isCancelled, state == .streaming, dcAuthenticated,
+              autoUnlock.shouldOfferFaceId(lock: screen.lock) else {
+            diagnostics.lastUnlockStatus = "abort_manual"
+            diagnostics.record("verify_abort:manual", at: uptime)
+            return
+        }
+        dispatchAutoUnlock()
+    }
+
+    private func dispatchAutoUnlock() {
+        let reqId = UUID().uuidString.lowercased()
+        guard autoUnlock.beginRequest(id: reqId) else {
+            diagnostics.record("unlock_begin_rejected", at: uptime)
+            return
+        }
+        lockNotice = "\(ControlAccess.name)已通过，正在解锁 \(device.name)…"
+        diagnostics.lastUnlockStatus = "sending"
+        diagnostics.record("unlock_send", at: uptime)
+        let sent = sendControlJson(["t": "unlock_device", "request": reqId])
+        if !sent {
+            diagnostics.lastUnlockStatus = "dc_not_open"
+            diagnostics.record("unlock_dc_closed", at: uptime)
+            _ = autoUnlock.handleResult(request: reqId, status: "failed")
+            lockNotice = autoUnlock.banner?.message
+            return
+        }
+        followLockTransition()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(16))
+            guard let self, self.autoUnlock.activeRequestId == reqId else { return }
+            self.diagnostics.lastUnlockStatus = "timeout"
+            self.diagnostics.record("unlock_timeout", at: self.uptime)
+            _ = self.autoUnlock.handleResult(request: reqId, status: "timeout")
+            self.lockNotice = self.autoUnlock.banner?.message
         }
     }
 
@@ -997,10 +1133,11 @@ final class WebRtcController: NSObject, ObservableObject {
         }
     }
 
-    private func sendControlJson(_ dict: [String: Any]) {
+    @discardableResult
+    private func sendControlJson(_ dict: [String: Any]) -> Bool {
         guard let dc = controlChannel, dc.readyState == .open,
-              let data = ControlFrameEncoder.encodeJson(dict) else { return }
-        dc.sendData(RTCDataBuffer(data: data, isBinary: true))
+              let data = ControlFrameEncoder.encodeJson(dict) else { return false }
+        return dc.sendData(RTCDataBuffer(data: data, isBinary: true))
     }
 
     private func showToast(_ message: String) {
@@ -1147,13 +1284,16 @@ final class WebRtcController: NSObject, ObservableObject {
             dcAuthenticated = true
             coordinatedVideo = obj["videoReady"] as? Bool == true
             health.authenticated(at: uptime)
-            diagnostics.record(
-                "auth_ok lock=\(SessionDiagnostics.sanitizeToken(obj["lockState"] as? String)) on=\(obj["screenOn"] as? Bool ?? false)",
-                at: uptime
-            )
+            let hostAutoUnlockReady = obj["autoUnlockReady"] as? Bool
+            diagnostics.autoUnlockHostReady = hostAutoUnlockReady
+            diagnostics.lockCheckEnabled = checkAndroidLock
             updateLock(obj["lockState"] as? String,
                        screenOn: obj["screenOn"] as? Bool,
-                       autoUnlockReady: obj["autoUnlockReady"] as? Bool)
+                       autoUnlockReady: hostAutoUnlockReady)
+            diagnostics.record(
+                "auth_ok lock=\(SessionDiagnostics.sanitizeToken(obj["lockState"] as? String)) on=\(obj["screenOn"] as? Bool ?? false) rdy=\(autoUnlock.hostReady) chk=\(checkAndroidLock)",
+                at: uptime
+            )
             videoQueue.async { [feed, videoChannel] in feed.channel = videoChannel }
             configureMonitor()
             if let w = obj["width"] as? Int, let h = obj["height"] as? Int, w > 0, h > 0 {
@@ -1274,7 +1414,7 @@ final class WebRtcController: NSObject, ObservableObject {
             }
 
         case "pong":
-            let sentTs = (obj["ts"] as? Int64) ?? 0
+            let sentTs = (obj["ts"] as? NSNumber)?.int64Value ?? 0
             if sentTs < 0 && !beforePrompt.isWaiting(for: sentTs) { return }
             if sentTs >= 10_000_000_000_000 && sentTs != lockProbe { return }
             updateLock(obj["lockState"] as? String,

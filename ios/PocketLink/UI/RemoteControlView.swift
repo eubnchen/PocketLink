@@ -62,14 +62,14 @@ struct RemoteControlView: View {
                         liveControls(geo)
                     }
                 }
-                if phase != .active {
+                if phase != .active && !(phase == .inactive && (controller.lockApproval.phase == .verifying || controller.autoUnlock.inProgress)) {
                     Color.black.ignoresSafeArea()
                 }
             }
         }
         .onChange(of: phase, initial: true) { _, current in sceneChanged(current) }
         .onChange(of: settings.enableFrameReference) { _, enabled in
-            controller.setPrivacy(foreground: phase == .active, reference: enabled)
+            controller.setPrivacy(foreground: phase == .active, inBackground: phase == .background, reference: enabled)
         }
         .onChange(of: needsProtection) { _, paused in
             if paused { hideControls() }
@@ -234,12 +234,12 @@ struct RemoteControlView: View {
         hideControls()
         showSettings = false
         showDiagnostics = false
-        controller.setPrivacy(foreground: false, reference: settings.enableFrameReference)
+        controller.setPrivacy(foreground: false, inBackground: true, reference: settings.enableFrameReference)
         controller.disconnect()
     }
 
     private func sceneChanged(_ current: ScenePhase) {
-        controller.setPrivacy(foreground: current == .active, reference: settings.enableFrameReference)
+        controller.setPrivacy(foreground: current == .active, inBackground: current == .background, reference: settings.enableFrameReference)
         if current == .active {
             if !sessionStarted { beginSession() }
         } else {

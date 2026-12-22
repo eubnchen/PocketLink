@@ -30,6 +30,20 @@ public struct RemoteScreenStatus: Equatable, Sendable {
         return !screenOn || (!waitingForPicture && !black)
     }
 
+    /// Confirmed keyguard auth lock (from Android KeyguardManager over the authenticated
+    /// control channel) allows Face ID auto-unlock even if FLAG_SECURE blanks the PIN pad.
+    public var canAutoUnlock: Bool {
+        guard let screenOn else { return false }
+        switch lock {
+        case .authenticationRequired:
+            return true
+        case .showing:
+            return !screenOn || (!waitingForPicture && !black)
+        case .open, .unknown, nil:
+            return false
+        }
+    }
+
     public var canRequestDismissal: Bool {
         lock == .showing && screenOn == true && !waitingForPicture && !black
     }

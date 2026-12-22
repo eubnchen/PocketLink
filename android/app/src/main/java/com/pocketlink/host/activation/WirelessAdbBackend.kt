@@ -376,9 +376,9 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
         }
 
     private fun readShellUntilMarker(input: java.io.InputStream, marker: String): String {
-        val out = StringBuilder(1024)
-        val buf = ByteArray(512)
-        val maxChars = 16 * 1024
+        val out = StringBuilder(2048)
+        val buf = ByteArray(4096)
+        val maxChars = 128 * 1024
         while (out.length < maxChars) {
             val count = input.read(buf)
             if (count <= 0) break

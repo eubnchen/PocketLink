@@ -215,12 +215,12 @@ class ShizukuShellService : IShellBridge.Stub() {
             val proc = ProcessBuilder("sh", "-c", command)
                 .redirectErrorStream(true)
                 .start()
-            val out = StringBuilder(1024)
+            val out = StringBuilder(2048)
             val readerThread = thread(isDaemon = true, name = "pl-shizuku-cmd") {
                 runCatching {
-                    val buf = ByteArray(512)
+                    val buf = ByteArray(4096)
                     val input = proc.inputStream
-                    while (out.length < 16 * 1024) {
+                    while (out.length < 128 * 1024) {
                         val n = input.read(buf)
                         if (n <= 0) break
                         synchronized(out) {

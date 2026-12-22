@@ -36,12 +36,15 @@ struct SessionDiagnosticsTests {
         diag.lockState = "open"
         diag.screenOn = true
         diag.waitingForPicture = false
+        diag.autoUnlockHostReady = true
+        diag.lockCheckEnabled = true
         diag.record("first_frame 1080x2400 idr", at: 50.42)
 
-        let summary = diag.formattedSummary(appVersion: "1.3.8")
-        #expect(summary.contains("v1.3.8"))
+        let summary = diag.formattedSummary(appVersion: "1.4.2")
+        #expect(summary.contains("v1.4.2"))
         #expect(summary.contains("wireless_adb"))
         #expect(summary.contains("rendered=12"))
+        #expect(summary.contains("安卓就绪=是"))
         #expect(summary.contains("+420ms first_frame 1080x2400 idr"))
     }
 

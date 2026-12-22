@@ -15,7 +15,7 @@ struct RemoteProtectionView: View {
     private var visibleChallenge: UUID? {
         // Face ID itself can make the scene inactive. Keep its task alive.
         if controller.lockApproval.phase == .ready &&
-            (scenePhase != .active || !controller.screen.canCheckLock) { return nil }
+            (scenePhase != .active || !controller.canVerifyCurrentLock) { return nil }
         return controller.lockApproval.id
     }
 
@@ -77,11 +77,9 @@ struct RemoteProtectionView: View {
                     .background(.black.opacity(0.72), in: Capsule())
                     .accessibilityElement(children: .combine)
                 }
-                if controller.screen.canCheckLock,
-                   let id = controller.lockApproval.id, controller.lockApproval.phase == .cancelled,
-                   !controller.autoUnlock.attemptedInSession {
+                if controller.canOfferManualFaceIdUnlock {
                     Button {
-                        requesting = Task { await controller.verifyLock(id, retry: true) }
+                        requesting = Task { await controller.triggerManualFaceIdUnlock() }
                     } label: { icon("faceid") }
                     .accessibilityLabel("使用\(ControlAccess.name)解锁")
                 }
@@ -170,6 +168,23 @@ struct RemoteProtectionView: View {
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
+            } else if controller.canOfferManualFaceIdUnlock {
+                Button {
+                    requesting = Task { await controller.triggerManualFaceIdUnlock() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "faceid")
+                            .font(.subheadline.weight(.semibold))
+                        Text("使用\(ControlAccess.name)解锁手机")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.black.opacity(0.76), in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 1))
+                }
+                .padding(.top, 8)
             } else if controller.screen.lock == .authenticationRequired &&
                         !controller.autoUnlock.hostReady &&
                         !controller.autoUnlock.inProgress &&

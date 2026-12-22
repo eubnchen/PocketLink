@@ -104,6 +104,35 @@ class AutoUnlockGuardTest {
         assertTrue(overlay is KeyguardUiProbeResult.BlockedOverlay)
     }
 
+    @Test fun parsesUiAutomatorFallbackXmlAndEnforcesSafetyGuards() {
+        val xml = buildString {
+            append("<hierarchy rotation=\"0\">")
+            for (d in 0..9) {
+                val x = (d % 3) * 300 + 100
+                val y = (d / 3) * 200 + 1400
+                append("<node package=\"com.android.systemui\" class=\"android.widget.Button\" resource-id=\"com.android.systemui:id/miui_key_$d\" text=\"$d\" content-desc=\"$d\" clickable=\"true\" bounds=\"[$x,$y][${x + 180},${y + 160}]\"/>")
+            }
+            append("<node package=\"com.android.systemui\" class=\"android.widget.ImageButton\" resource-id=\"com.android.systemui:id/key_enter\" content-desc=\"确定\" clickable=\"true\" bounds=\"[700,2000][880,2160]\"/>")
+            append("</hierarchy>")
+        }
+        val parsed = KeyguardUiProbeParser.parseUiAutomatorXml(xml, 1280, 2772)
+        assertTrue(parsed is KeyguardUiProbeResult.KeypadReady)
+        val keypad = parsed as KeyguardUiProbeResult.KeypadReady
+        assertEquals(10, keypad.digits.size)
+        assertEquals(190, keypad.digits['0']?.x)
+        assertEquals(790, keypad.enterButton?.x)
+        assertTrue(KeyguardUiProbeParser.isLayoutStable(keypad.digits, keypad.digits))
+
+        val simXml = "<hierarchy><node package=\"com.android.systemui\" text=\"请输入 SIM卡 PIN 码\" bounds=\"[0,0][1080,2400]\"/></hierarchy>"
+        assertTrue(KeyguardUiProbeParser.parseUiAutomatorXml(simXml, 1080, 2400) is KeyguardUiProbeResult.BlockedSimPin)
+
+        val overlayXml = "<hierarchy><node package=\"com.android.systemui\" text=\"防误触模式，请勿遮挡屏幕上方\" bounds=\"[0,0][1080,2400]\"/></hierarchy>"
+        assertTrue(KeyguardUiProbeParser.parseUiAutomatorXml(overlayXml, 1080, 2400) is KeyguardUiProbeResult.BlockedOverlay)
+
+        val untrustedXml = "<hierarchy><node package=\"com.eg.android.AlipayGphone\" text=\"1\" clickable=\"true\" bounds=\"[100,1400][280,1560]\"/></hierarchy>"
+        assertTrue(KeyguardUiProbeParser.parseUiAutomatorXml(untrustedXml, 1080, 2400) is KeyguardUiProbeResult.NoKeypad)
+    }
+
     @Test fun estimatesCollapsedWeChatNotificationCountsAccurately() {
         assertEquals(1, NotificationCountParser.estimateCount(0, 0, 0, "微信", "你好", null))
         assertEquals(3, NotificationCountParser.estimateCount(0, 0, 0, "张三", "[3条] 张三: 在吗", null))
