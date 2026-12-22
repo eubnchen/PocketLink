@@ -65,6 +65,8 @@ struct SessionDiagnosticsView: View {
                     Text("仅包含耗时、计数与状态码，不含密钥、口令、剪贴板、IP 地址或截图。")
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { DashboardBackdrop() }
             .navigationTitle("连接诊断")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

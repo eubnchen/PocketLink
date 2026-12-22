@@ -28,20 +28,47 @@ struct RemoteProtectionView: View {
             } else {
                 if controller.autoUnlock.inProgress {
                     // Hide the remote keypad video feed on iPhone during automated PIN entry.
-                    Color.black.opacity(0.96).ignoresSafeArea()
-                    VStack(spacing: 12) {
-                        Image(systemName: "lock.open.fill")
-                            .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(.green)
-                        Text("正在安全解锁 \(controller.device.name)…")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                        Text("已隐藏锁屏输入过程，进入桌面后自动显示画面")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.68))
-                            .multilineTextAlignment(.center)
+                    ZStack {
+                        Color(red: 0.03, green: 0.05, blue: 0.10).ignoresSafeArea()
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [DashboardInk.green.opacity(0.28), DashboardInk.cyan.opacity(0.12), .clear],
+                                    center: .center,
+                                    startRadius: 10,
+                                    endRadius: 170
+                                )
+                            )
+                            .frame(width: 340, height: 340)
+                        VStack(spacing: 14) {
+                            Image(systemName: "lock.open.fill")
+                                .font(.system(size: 28, weight: .semibold))
+                                .foregroundStyle(DashboardInk.green)
+                                .frame(width: 68, height: 68)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        LinearGradient(
+                                            colors: [.white.opacity(0.65), DashboardInk.green.opacity(0.45)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        lineWidth: 1.2
+                                    )
+                                )
+                                .shadow(color: DashboardInk.green.opacity(0.32), radius: 16, y: 6)
+                            Text("正在安全解锁 \(controller.device.name)…")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.white)
+                            Text("已隐藏锁屏输入过程，进入桌面后自动显示画面")
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.70))
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(26)
+                        .liquidGlass(radius: 30, tint: DashboardInk.green)
+                        .padding(.horizontal, 28)
                     }
-                    .padding(.horizontal, 24)
                 } else {
                     Color.clear
                 }
@@ -182,8 +209,8 @@ struct RemoteProtectionView: View {
                     }
                 }
                 .frame(maxWidth: 380, alignment: .leading)
-                .padding(16)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .padding(18)
+                .liquidGlass(radius: 26, tint: banner.isError ? DashboardInk.coral : DashboardInk.cyan)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
             } else if controller.canOfferManualFaceIdUnlock {
@@ -193,14 +220,14 @@ struct RemoteProtectionView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "faceid")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DashboardInk.green)
                         Text("使用\(ControlAccess.name)解锁手机")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.black.opacity(0.76), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 1))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11)
+                    .liquidGlassCapsule(tint: DashboardInk.green)
                 }
                 .padding(.top, 8)
             } else if controller.screen.lock == .authenticationRequired &&
@@ -248,8 +275,10 @@ struct RemoteProtectionView: View {
         Image(systemName: symbol)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.white)
-            .frame(width: 34, height: 34)
-            .background(.black.opacity(0.52), in: Circle())
+            .frame(width: 36, height: 36)
+            .background(.ultraThinMaterial, in: Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.36), lineWidth: 1))
+            .shadow(color: .black.opacity(0.28), radius: 8, y: 3)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
     }

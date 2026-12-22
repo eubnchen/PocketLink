@@ -18,6 +18,7 @@ struct RemoteControlView: View {
     @State private var showToolbar = true
     @State private var showFloatingMenu = false
     @State private var showMoreTools = false
+    @State private var showHomeBallGuide = false
     @State private var showTextBar = false
     @State private var liveKeyboardMode = true
     @State private var textDraft = ""
@@ -65,6 +66,15 @@ struct RemoteControlView: View {
                 }
                 if phase != .active && !(phase == .inactive && (controller.lockApproval.phase == .verifying || controller.autoUnlock.inProgress)) {
                     Color.black.ignoresSafeArea()
+                }
+                if showHomeBallGuide && !needsProtection {
+                    HomeBallGuideOverlay(haptics: settings.hapticFeedbackEnabled) {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            showHomeBallGuide = false
+                        }
+                    }
+                    .transition(.opacity)
+                    .zIndex(10)
                 }
             }
         }
@@ -244,6 +254,7 @@ struct RemoteControlView: View {
         destinationAfterPanel = nil
         showFloatingMenu = false
         showMoreTools = false
+        showHomeBallGuide = false
         showTextBar = false
         textDraft = ""
         showNotifications = false
@@ -280,7 +291,7 @@ struct RemoteControlView: View {
     }
 
     private enum PanelDestination {
-        case typing, quality, notifications, settings, diagnostics
+        case typing, quality, notifications, settings, diagnostics, homeGuide
     }
 
     private func dismissPanel(to destination: PanelDestination) {
@@ -299,6 +310,10 @@ struct RemoteControlView: View {
         case .notifications: showNotifications = true
         case .settings: showSettings = true
         case .diagnostics: showDiagnostics = true
+        case .homeGuide:
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                showHomeBallGuide = true
+            }
         }
     }
 
@@ -321,44 +336,47 @@ struct RemoteControlView: View {
         }
     }
 
-    private var panelCanvas: Color {
-        scheme == .dark ? Color(white: 0.075) : Color(red: 0.932, green: 0.935, blue: 0.943)
-    }
-
-    private var panelSurface: Color {
-        scheme == .dark ? Color(white: 0.155) : .white
-    }
-
     private var signalColor: Color {
-        scheme == .dark ? Color(red: 0.43, green: 0.95, blue: 0.66) : Color(red: 0.0, green: 0.48, blue: 0.26)
+        scheme == .dark ? DashboardInk.green : Color(red: 0.04, green: 0.56, blue: 0.36)
     }
 
     private var floatingControlSheet: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                HStack {
+            VStack(spacing: 13) {
+                HStack(spacing: 8) {
                     Text("远控快捷面板")
-                        .font(.headline)
+                        .font(.headline.weight(.bold))
                     Spacer()
+                    Button {
+                        dismissPanel(to: .homeGuide)
+                    } label: {
+                        Image(systemName: "questionmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 36, height: 36)
+                            .liquidGlassCapsule()
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("悬浮 Home 键操作引导")
                     Button {
                         dismissPanel(to: .diagnostics)
                     } label: {
                         Image(systemName: "stethoscope")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(panelSurface, in: Capsule())
+                            .frame(width: 36, height: 36)
+                            .liquidGlassCapsule()
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("连接诊断")
                     Button("关闭") { showFloatingMenu = false }
-                        .font(.subheadline.weight(.medium))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(panelSurface, in: Capsule())
+                        .frame(height: 36)
+                        .liquidGlassCapsule()
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -370,17 +388,24 @@ struct RemoteControlView: View {
                 }
                 panelActions
                 moreToolsSection
-                homeBallGuideCard
                 Button(role: .destructive) {
                     showFloatingMenu = false
                     exitSession()
                 } label: {
                     Label("结束远控", systemImage: "power")
-                        .font(.headline)
+                        .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(Color(red: 0.83, green: 0.18, blue: 0.16).gradient,
-                                    in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(
+                            LinearGradient(
+                                colors: [Color(red: 1.00, green: 0.36, blue: 0.42), Color(red: 0.80, green: 0.14, blue: 0.22)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            in: Capsule()
+                        )
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.38), lineWidth: 1))
+                        .shadow(color: DashboardInk.coral.opacity(0.35), radius: 12, y: 6)
                 }
                 .buttonStyle(.plain)
             }
@@ -388,10 +413,10 @@ struct RemoteControlView: View {
             .padding(.vertical, 16)
         }
         .scrollIndicators(.hidden)
-        .background(panelCanvas)
-        .presentationBackground(panelCanvas)
-        .presentationCornerRadius(32)
-        .presentationDetents([.height(620), .large])
+        .background { DashboardBackdrop() }
+        .presentationBackground(.ultraThinMaterial)
+        .presentationCornerRadius(36)
+        .presentationDetents([.height(548), .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -439,8 +464,8 @@ struct RemoteControlView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(panelSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.vertical, 13)
+        .liquidGlass(radius: 26, elevated: false)
     }
 
     private func batteryIndicator(level: Int, charging: Bool) -> some View {
@@ -533,7 +558,7 @@ struct RemoteControlView: View {
                     Text("更多工具")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("刷新画面 · 剪贴板 · 设置")
+                    Text("刷新 · 剪贴板 · 引导 · 设置")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -549,7 +574,15 @@ struct RemoteControlView: View {
             .buttonStyle(.plain)
 
             if showMoreTools {
-                Divider().padding(.horizontal, 14)
+                Divider().overlay(.primary.opacity(0.08)).padding(.horizontal, 14)
+                moreToolRow(
+                    icon: "hand.tap",
+                    title: "悬浮 Home 键操作引导",
+                    subtitle: "分步演示单击、双击、上拉面板与贴边拖动"
+                ) {
+                    dismissPanel(to: .homeGuide)
+                }
+                Divider().overlay(.primary.opacity(0.08)).padding(.horizontal, 14)
                 moreToolRow(
                     icon: "arrow.clockwise",
                     title: "刷新画面",
@@ -559,7 +592,7 @@ struct RemoteControlView: View {
                     controller.refreshVideo()
                     showFloatingMenu = false
                 }
-                Divider().padding(.horizontal, 14)
+                Divider().overlay(.primary.opacity(0.08)).padding(.horizontal, 14)
                 let remoteClip = controller.lastRemoteClipboard
                 moreToolRow(
                     icon: "clipboard",
@@ -577,7 +610,7 @@ struct RemoteControlView: View {
                     }
                     showFloatingMenu = false
                 }
-                Divider().padding(.horizontal, 14)
+                Divider().overlay(.primary.opacity(0.08)).padding(.horizontal, 14)
                 moreToolRow(
                     icon: "stethoscope",
                     title: "连接诊断",
@@ -585,7 +618,7 @@ struct RemoteControlView: View {
                 ) {
                     dismissPanel(to: .diagnostics)
                 }
-                Divider().padding(.horizontal, 14)
+                Divider().overlay(.primary.opacity(0.08)).padding(.horizontal, 14)
                 moreToolRow(
                     icon: "gearshape",
                     title: "App 设置",
@@ -595,7 +628,7 @@ struct RemoteControlView: View {
                 }
             }
         }
-        .background(panelSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .liquidGlass(radius: 22, elevated: false)
     }
 
     private func moreToolRow(
@@ -607,9 +640,10 @@ struct RemoteControlView: View {
         Button(action: action) {
             HStack(spacing: 11) {
                 Image(systemName: icon)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(signalColor)
-                    .frame(width: 24)
+                    .frame(width: 28, height: 28)
+                    .background(signalColor.opacity(0.14), in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.subheadline.weight(.medium))
@@ -631,65 +665,16 @@ struct RemoteControlView: View {
         .buttonStyle(.plain)
     }
 
-    private var homeBallGuideCard: some View {
-        let guideCols = [
-            GridItem(.flexible(minimum: 0), spacing: 8),
-            GridItem(.flexible(minimum: 0), spacing: 8)
-        ]
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                ZStack {
-                    Circle().fill(signalColor.opacity(0.20)).frame(width: 20, height: 20)
-                    Circle().fill(signalColor).frame(width: 10, height: 10)
-                }
-                Text("悬浮 Home 键使用说明")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                if settings.hudStyle == .bottomBar {
-                    Text("当前为底部栏模式")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            LazyVGrid(columns: guideCols, spacing: 6) {
-                guideChip("单击", "返回安卓桌面")
-                guideChip("双击", "打开多任务")
-                guideChip("上拉", "打开快捷面板")
-                guideChip("长按拖动", "贴边自由移位")
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(panelSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private func guideChip(_ gesture: String, _ desc: String) -> some View {
-        HStack(spacing: 5) {
-            Text(gesture)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(signalColor)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(signalColor.opacity(0.13), in: Capsule())
-            Text(desc)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Spacer(minLength: 0)
-        }
-    }
-
     private func navPill(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
                 .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity, minHeight: 48)
         }
-        .buttonStyle(PanelKeyStyle(surface: panelSurface))
+        .buttonStyle(LiquidGlassPressStyle(radius: 24))
     }
 
     private func sheetTile(
@@ -698,37 +683,24 @@ struct RemoteControlView: View {
         tint: Color? = nil,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let accent = tint ?? signalColor
+        return Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(tint ?? signalColor)
-                    .frame(height: 21)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 32, height: 32)
+                    .background(accent.opacity(0.14), in: Circle())
                 Text(title)
                     .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, minHeight: 62)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 72)
         }
-        .buttonStyle(PanelKeyStyle(surface: panelSurface))
-    }
-
-    private struct PanelKeyStyle: ButtonStyle {
-        let surface: Color
-
-        func makeBody(configuration: Configuration) -> some View {
-            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-            configuration.label
-                .foregroundStyle(.primary)
-                .background(surface.gradient, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.13), lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.08), radius: 1, y: 2)
-                .contentShape(shape)
-                .scaleEffect(configuration.isPressed ? 0.94 : 1)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-        }
+        .buttonStyle(LiquidGlassPressStyle(radius: 22))
     }
 
     private func sendKeyAndCloseMenu(_ key: AndroidKeycode) {
@@ -780,7 +752,7 @@ struct RemoteControlView: View {
             }
         }
         .padding(24)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .liquidGlass(radius: 26, elevated: true)
         .padding()
     }
 
@@ -895,7 +867,7 @@ struct RemoteControlView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
-        .background(.ultraThinMaterial, in: Capsule())
+        .liquidGlassCapsule()
     }
 
     private func hudButton(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {

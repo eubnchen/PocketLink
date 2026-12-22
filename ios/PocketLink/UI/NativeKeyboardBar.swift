@@ -89,11 +89,28 @@ struct NativeKeyboardBar: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(.white.opacity(0.16), lineWidth: 0.75)
-        )
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.14), Color.black.opacity(0.28)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [.white.opacity(0.46), .white.opacity(0.10), .white.opacity(0.26)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+            }
+            .shadow(color: .black.opacity(0.42), radius: 18, y: 8)
+        }
     }
 }
 

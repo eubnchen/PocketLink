@@ -38,8 +38,12 @@ struct DeviceDashboard<Connection: View>: View {
                     Button { showClock = true } label: {
                         ClockFace(snapshot: snapshot)
                             .frame(maxWidth: .infinity)
-                            .frame(height: textSize.isAccessibilitySize ? 206 : 160)
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .frame(height: textSize.isAccessibilitySize ? 206 : 162)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.28), lineWidth: 1)
+                            )
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("查看锁屏时钟详情")
@@ -47,13 +51,13 @@ struct DeviceDashboard<Connection: View>: View {
                         .frame(maxWidth: .infinity)
                         .padding(.trailing, 6)
                 }
-                .padding(10)
-                Divider().overlay(Color.black.opacity(0.11)).padding(.horizontal, 15)
+                .padding(12)
+                Divider().overlay(.primary.opacity(0.10)).padding(.horizontal, 16)
                 connection()
-                    .padding(.horizontal, 15)
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 12)
             }
-            .dashboardPaper(radius: 29)
+            .liquidGlass(radius: 32)
 
             tileLayout {
                 BatteryGauge(snapshot: snapshot)
@@ -194,9 +198,10 @@ private struct UsageSummary: View {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 12, weight: .medium))
                 }
-                .foregroundStyle(DashboardInk.graphite)
+                .foregroundStyle(.secondary)
                 Text(duration)
                     .font(.system(size: 27, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.primary)
                     .tracking(-1.1)
                     .lineLimit(1)
                     .minimumScaleFactor(0.48)
@@ -204,12 +209,12 @@ private struct UsageSummary: View {
 
                 HStack(spacing: 4) {
                     ForEach(0..<4, id: \.self) { index in
-                        Capsule().fill(index == period ? DashboardInk.green : .black.opacity(0.1))
-                            .frame(width: index == period ? 17 : 6, height: 4)
+                        Capsule().fill(index == period ? DashboardInk.green : .primary.opacity(0.12))
+                            .frame(width: index == period ? 18 : 6, height: 4)
                     }
                     Spacer(minLength: 0)
                     Text(snapshot == nil ? "点按切换" : "周分布")
-                        .font(.caption2).foregroundStyle(DashboardInk.graphite)
+                        .font(.caption2).foregroundStyle(.secondary)
                 }
                 WeekChart(values: snapshot?.weekSec ?? [])
             }
@@ -235,16 +240,17 @@ private struct WeekChart: View {
                 let value = values.indices.contains(day) ? max(0, values[day]) : 0
                 VStack(spacing: 4) {
                     ZStack(alignment: .bottom) {
-                        Color.black.opacity(0.055)
+                        Color.primary.opacity(0.07)
                         if value > 0 {
-                            DashboardStripes(color: value == peak ? DashboardInk.coral : DashboardInk.amber)
-                                .frame(height: max(3, CGFloat(value) / CGFloat(peak) * 35))
+                            DashboardStripes(color: value == peak ? DashboardInk.cyan : DashboardInk.green)
+                                .frame(height: max(4, CGFloat(value) / CGFloat(peak) * 36))
+                                .clipShape(Capsule())
                         }
                     }
-                    .frame(height: 35)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .frame(height: 36)
+                    .clipShape(Capsule())
                     Text(days[day]).font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(DashboardInk.graphite)
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -278,35 +284,36 @@ private struct BatteryGauge: View {
                 Image(systemName: batteryIcon).accessibilityHidden(true)
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(DashboardInk.graphite)
+            .foregroundStyle(.secondary)
             Text(charge.map { "\($0)%" } ?? "—")
                 .font(.system(size: 31, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.primary)
                 .tracking(-1.2)
             GeometryReader { bounds in
                 let fraction = CGFloat(charge ?? 0) / 100
-                DashboardStripes(color: Color.black.opacity(0.03))
+                Capsule()
+                    .fill(.primary.opacity(0.08))
                     .overlay(alignment: .leading) {
                         DashboardStripes(color: tint)
-                            .frame(width: bounds.size.width * fraction)
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                            .frame(width: max(fraction > 0 ? 12 : 0, bounds.size.width * fraction))
+                            .clipShape(Capsule())
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                    .shadow(color: tint.opacity(0.23), radius: 5, y: 4)
+                    .shadow(color: tint.opacity(0.28), radius: 8, y: 3)
             }
-            .frame(height: 17)
+            .frame(height: 15)
             Spacer(minLength: 3)
-            Divider().overlay(Color.black.opacity(0.1))
+            Divider().overlay(.primary.opacity(0.10))
             HStack(spacing: 6) {
                 Circle().fill(snapshot?.captureEnabled == true ? DashboardInk.green : .gray.opacity(0.55))
                     .frame(width: 7, height: 7)
                 Text(snapshot == nil ? "等待同步" : (snapshot?.captureEnabled == true ? "锁屏时钟已开启" : "锁屏时钟已关闭"))
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(DashboardInk.graphite)
+                    .foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 148, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
         .padding(16)
-        .dashboardPaper()
+        .liquidGlass(radius: 28)
     }
 }
 
@@ -326,60 +333,43 @@ private struct NotificationTicket: View {
                 Image(systemName: "arrow.up.right")
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(DashboardInk.graphite)
+            .foregroundStyle(.secondary)
             if let snapshot, snapshot.notificationAccess, !snapshot.notifications.isEmpty {
                 Text("\(snapshot.notifications.reduce(0) { $0 + $1.count }) 条")
-                    .font(.system(size: 23, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.primary)
                     .lineLimit(1).minimumScaleFactor(0.6)
-                VStack(spacing: 3) {
+                VStack(spacing: 5) {
                     ForEach(Array(snapshot.notifications.prefix(3).enumerated()), id: \.offset) { index, app in
                         HStack(spacing: 6) {
-                            Capsule().fill([DashboardInk.green, DashboardInk.coral, DashboardInk.amber][index])
+                            Capsule().fill([DashboardInk.green, DashboardInk.cyan, DashboardInk.amber][index])
                                 .frame(width: 3, height: 13)
-                            Text(app.name).lineLimit(1)
+                            Text(app.name).foregroundStyle(.primary).lineLimit(1)
                             Spacer(minLength: 0)
-                            Text("\(app.count)").monospacedDigit().bold()
+                            Text("\(app.count)").monospacedDigit().bold().foregroundStyle(.primary)
                         }
                         .font(.caption)
                     }
                 }
-                .padding(8)
-                .padding(.bottom, 6)
-                .background(Color.white)
-                .clipShape(TicketEdge())
-                .shadow(color: .black.opacity(0.06), radius: 3, y: 3)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .privacySensitive()
                 Spacer(minLength: 0)
             } else {
                 Spacer(minLength: 0)
                 Image(systemName: snapshot?.notificationAccess == true ? "bell" : "bell.slash")
                     .font(.title2)
+                    .foregroundStyle(.secondary)
                 Text(status).font(.caption.weight(.medium))
-                    .foregroundStyle(DashboardInk.graphite)
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 148, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
         .padding(16)
-        .dashboardPaper()
+        .liquidGlass(radius: 28)
         .contentShape(Rectangle())
-    }
-}
-
-private struct TicketEdge: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: .zero)
-        path.addLine(to: CGPoint(x: rect.width, y: 0))
-        let width = rect.width / 12
-        for i in 0..<12 {
-            let x = rect.width - width * CGFloat(i)
-            path.addLine(to: CGPoint(x: x, y: rect.height))
-            path.addLine(to: CGPoint(x: x - width / 2, y: rect.height - 4))
-        }
-        path.addLine(to: CGPoint(x: 0, y: rect.height))
-        path.closeSubpath()
-        return path
     }
 }
 
@@ -397,7 +387,7 @@ private struct NotificationDetail: View {
                     } else {
                         VStack(spacing: 13) {
                             ForEach(Array(snapshot.notifications.enumerated()), id: \.offset) { index, app in
-                                if index > 0 { Divider().overlay(Color.black.opacity(0.1)) }
+                                if index > 0 { Divider().overlay(.primary.opacity(0.10)) }
                                 HStack {
                                     Text(app.name)
                                     Spacer()
@@ -406,7 +396,7 @@ private struct NotificationDetail: View {
                             }
                         }
                         .padding(18)
-                        .dashboardPaper()
+                        .liquidGlass(radius: 26)
                         .privacySensitive()
                     }
                     Text("统计上次连接时安卓通知栏里仍显示的通知条数，可能与应用内的未读消息数不同。")

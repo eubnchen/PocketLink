@@ -91,13 +91,14 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// The console uses light, inset instrument faces even on the charcoal night canvas.
-private val Ink = Color(0xFF232626)
-private val Pencil = Color(0xFF565C5C)
-private val Leaf = Color(0xFF20B967)
-private val Coral = Color(0xFFF75652)
+// Adaptive Liquid Glass tokens harmonized with the iOS 27 visual system.
+private val Ink: Color @Composable get() = MaterialTheme.colorScheme.onSurface
+private val Pencil: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+private val Leaf = Color(0xFF1CD48C)
+private val CyanGlass = Color(0xFF2CB5FF)
+private val Coral = Color(0xFFFF4D62)
 private val Amber = Color(0xFFFFA537)
-private val Mist = Color(0x0D36433E)
+private val Mist: Color @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
 private val Mono = FontFamily.Monospace
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
 private val dayFormat = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)
@@ -156,10 +157,16 @@ internal fun HostDashboardScreen(
                         "被控端", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
                     )
-                    FilledTonalIconButton(onClick = onOpenSettings, modifier = Modifier.size(46.dp),
+                    FilledTonalIconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(46.dp).border(
+                            1.dp,
+                            Color.White.copy(alpha = if (isSystemInDarkTheme()) 0.24f else 0.85f),
+                            CircleShape
+                        ),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .09f),
-                            contentColor = MaterialTheme.colorScheme.onBackground
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface
                         )
                     ) {
                         Icon(Icons.Default.Tune, contentDescription = "设置")
@@ -229,23 +236,43 @@ private fun Plate(
     modifier: Modifier,
     onClick: (() -> Unit)? = null,
     label: String? = null,
-    padding: Int = 10,
+    padding: Int = 12,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val night = isSystemInDarkTheme()
-    val shape = RoundedCornerShape(24.dp)
-    val face = if (night) Color(0xFFE6E7E9) else Color(0xFFF3F3ED)
-    val bevel = if (night) Color(0xFFB4B6B8) else Color(0xFFC9CBC6)
+    val shape = RoundedCornerShape(28.dp)
+    val glassFill = if (night) {
+        Brush.linearGradient(
+            colors = listOf(Color(0xD81B273F), Color(0xBC101828)),
+            start = Offset.Zero,
+            end = Offset(480f, 520f)
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(Color(0xEBFFFFFF), Color(0xC9F1F6FE)),
+            start = Offset.Zero,
+            end = Offset(480f, 520f)
+        )
+    }
+    val rimBrush = Brush.linearGradient(
+        colors = if (night) {
+            listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.20f))
+        } else {
+            listOf(Color.White.copy(alpha = 0.96f), Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.78f))
+        }
+    )
+    val contentInk = MaterialTheme.colorScheme.onSurface
     Box(
-        modifier.shadow(if (night) 14.dp else 8.dp, shape)
-            .background(bevel, shape).padding(bottom = 3.dp)
-            .clip(shape).background(Brush.verticalGradient(listOf(Color.White, face)))
-            .border(1.dp, Color.White.copy(alpha = .62f), shape)
+        modifier
+            .shadow(if (night) 16.dp else 10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.24f), spotColor = Color.Black.copy(alpha = 0.22f))
+            .clip(shape)
+            .background(glassFill)
+            .border(1.dp, rimBrush, shape)
             .then(if (onClick == null) Modifier else Modifier.clickable(
                 role = Role.Button, onClickLabel = label, onClick = onClick
             ))
     ) {
-        CompositionLocalProvider(LocalContentColor provides Ink) {
+        CompositionLocalProvider(LocalContentColor provides contentInk) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(padding.dp),
                 content = content
@@ -356,11 +383,11 @@ private fun Usage(data: DashboardSnapshot, day: Int, modifier: Modifier) {
                     label, fontSize = 10.sp, lineHeight = 17.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    color = if (active) Color(0xFF16442C) else Pencil,
+                    color = if (active) Color(0xFF06291B) else Pencil,
                     modifier = Modifier.weight(1f).clip(CircleShape)
-                        .background(if (active) Color(0xFF9FEEBC) else Mist)
+                        .background(if (active) Leaf.copy(alpha = 0.85f) else Mist)
                         .clickable(role = Role.Button) { period = index }
-                        .padding(vertical = 1.dp)
+                        .padding(vertical = 2.dp)
                 )
             }
         }
@@ -375,25 +402,24 @@ private fun Usage(data: DashboardSnapshot, day: Int, modifier: Modifier) {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Canvas(
-                        Modifier.fillMaxWidth().padding(top = 4.dp).height(31.dp)
-                            .clip(RoundedCornerShape(4.dp)).background(Mist)
+                        Modifier.fillMaxWidth().padding(top = 4.dp).height(32.dp)
+                            .clip(CircleShape).background(Mist)
                     ) {
-                        val bar = if (day == index + 1) Amber else Coral
-                        val filled = if (value > 0L) (size.height * value.toFloat() / peak).coerceAtLeast(2.dp.toPx()) else 0f
+                        val bar = if (day == index + 1) CyanGlass else Leaf
+                        val filled = if (value > 0L) (size.height * value.toFloat() / peak).coerceAtLeast(3.dp.toPx()) else 0f
                         if (filled > 0f) {
-                            drawRoundRect(bar, Offset(0f, size.height - filled), Size(size.width, filled), CornerRadius(3.dp.toPx()))
-                        }
-                        val pitch = 5.dp.toPx()
-                        var x = -size.height
-                        while (x < size.width) {
-                            drawLine(Color(0x40FFFFFF), Offset(x, size.height), Offset(x + size.height, 0f), 1.4.dp.toPx())
-                            x += pitch
+                            drawRoundRect(
+                                Brush.verticalGradient(listOf(bar, bar.copy(alpha = 0.65f))),
+                                Offset(0f, size.height - filled),
+                                Size(size.width, filled),
+                                CornerRadius(size.width / 2f)
+                            )
                         }
                     }
                     Text(
                         label.toString(), fontSize = 10.sp, lineHeight = 16.sp,
                         fontWeight = if (day == index + 1) FontWeight.Bold else FontWeight.Normal,
-                        color = if (day == index + 1) Color(0xFFAB5800) else Pencil
+                        color = if (day == index + 1) CyanGlass else Pencil
                     )
                 }
             }
@@ -478,21 +504,21 @@ private fun Standby(
         Spacer(Modifier.height(12.dp))
         Spacer(Modifier.weight(1f))
         val colors = when {
-            live -> listOf(Color(0xFFFE7776), Color(0xFFC5313E), Color(0xFFB52531))
-            running -> listOf(Color(0xFF525956), Color(0xFF262D2A), Color(0xFF161B1A))
-            else -> listOf(Color(0xFFC4FBDD), Color(0xFF84E9AF), Color(0xFF5DD78F))
+            live -> listOf(Color(0xFFFF6476), Color(0xFFCC2038))
+            running -> listOf(Color(0xFF394964), Color(0xFF1D283D))
+            else -> listOf(Color(0xFF8EFAD0), Color(0xFF1CD48C))
         }
         Box(
-            Modifier.fillMaxWidth().shadow(3.dp, CircleShape).clip(CircleShape)
+            Modifier.fillMaxWidth().shadow(6.dp, CircleShape).clip(CircleShape)
                 .background(Brush.verticalGradient(colors))
-                .border(1.dp, Color.White.copy(alpha = .4f), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = .52f), CircleShape)
                 .clickable(role = Role.Button, onClick = onToggle)
                 .heightIn(min = 46.dp).padding(horizontal = 4.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 when { state.videoStage != null -> "停止控制"; running -> "停止待机"; else -> "开启远控待机" },
-                color = if (running || live) Color.White else Color(0xFF133923),
+                color = if (running || live) Color.White else Color(0xFF06291A),
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp
             )
         }
@@ -633,18 +659,16 @@ private fun BatteryFooter(level: Int?) {
                     fontFamily = Mono, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink
                 )
                 Canvas(
-                    Modifier.fillMaxWidth().padding(top = 6.dp).height(12.dp)
-                        .clip(RoundedCornerShape(3.dp)).background(Mist)
+                    Modifier.fillMaxWidth().padding(top = 6.dp).height(11.dp)
+                        .clip(CircleShape).background(Mist)
                         .semantics { contentDescription = "手机电量" }
                 ) {
                     val end = size.width * (percent ?: 0) / 100f
                     if (end > 0) clipRect(right = end) {
-                        drawRect(Brush.verticalGradient(listOf(tint.copy(alpha = .74f), tint)))
-                    }
-                    var x = -size.height
-                    while (x < size.width) {
-                        drawLine(Color(0x58FFFFFF), Offset(x, size.height), Offset(x + size.height, 0f), 1.5.dp.toPx())
-                        x += 5.dp.toPx()
+                        drawRoundRect(
+                            Brush.horizontalGradient(listOf(tint, tint.copy(alpha = .72f))),
+                            cornerRadius = CornerRadius(size.height / 2f)
+                        )
                     }
                 }
             }

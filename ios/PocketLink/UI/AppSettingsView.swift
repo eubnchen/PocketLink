@@ -8,6 +8,7 @@ struct AppSettingsView: View {
     @State private var verificationTask: Task<Void, Never>?
     @State private var validationFailed = false
     @State private var protectionUpdated = false
+    @State private var showHomeGuide = false
 
     var body: some View {
         NavigationStack {
@@ -39,9 +40,27 @@ struct AppSettingsView: View {
                             .accessibilityAddTraits(settings.hudStyle == style ? .isSelected : [])
                         }
                         if settings.hudStyle == .floatingBall {
-                            hint("单击回到安卓桌面，双击查看多任务。直接上拉圆点打开菜单。按住约 0.4 秒后拖动，松手自动贴边。")
+                            Button {
+                                showHomeGuide = true
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "hand.tap")
+                                        .foregroundStyle(DashboardInk.cyan)
+                                    Text("查看悬浮 Home 键操作引导")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        Divider().overlay(Color.black.opacity(0.11))
+                        Divider().overlay(.primary.opacity(0.10))
                         Toggle("自动同步安卓剪贴板到 iPhone", isOn: $settings.autoCopyRemoteClipboard)
                         hint("关闭「自动同步剪贴板」时，收到手机复制的内容会在顶部轻提示，点击后再写入 iPhone 剪贴板，避免频繁弹出系统粘贴横幅。")
                         Toggle("远控期间保持 iPhone 常亮", isOn: $settings.keepScreenAwake)
@@ -58,7 +77,7 @@ struct AppSettingsView: View {
                             Spacer()
                             Text("PocketLink v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"))
                                 .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(DashboardInk.graphite)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -67,6 +86,12 @@ struct AppSettingsView: View {
                 .frame(maxWidth: .infinity)
             }
             .background { DashboardBackdrop() }
+            .fullScreenCover(isPresented: $showHomeGuide) {
+                HomeBallGuideOverlay(haptics: settings.hapticFeedbackEnabled) {
+                    showHomeGuide = false
+                }
+                .background(Color.black.ignoresSafeArea())
+            }
             .onDisappear {
                 verificationTask?.cancel()
                 verificationTask = nil
@@ -87,14 +112,15 @@ struct AppSettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Label(title, systemImage: symbol)
                 .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 5)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
             VStack(alignment: .leading, spacing: 14) { content() }
                 .font(.subheadline)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .tint(DashboardInk.green)
-                .environment(\.colorScheme, .light)
                 .padding(18)
-                .dashboardPaper()
+                .liquidGlass(radius: 28)
         }
     }
 
@@ -126,7 +152,7 @@ struct AppSettingsView: View {
                 }
             }
             hint("安卓端在「设置 → 自动解锁」加密存入本机锁屏密码并开启后，仅在安卓锁屏时通过 iPhone \(ControlAccess.name)验证即可自动解锁；每次连接最多尝试一次，失败即停止避免锁机。")
-            Divider().overlay(Color.black.opacity(0.11))
+            Divider().overlay(.primary.opacity(0.10))
             Toggle("黑屏前画面参考", isOn: $settings.enableFrameReference)
             hint("检测到黑屏就会暂停远程输入。开启此选项后，才会在内存中暂留黑屏前的只读缩略图，最多保留 30 秒。")
         }
@@ -155,11 +181,26 @@ struct AppSettingsView: View {
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .minimumScaleFactor(0.83)
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(selected ? Color.white : DashboardInk.ink)
-                        .padding(.horizontal, 4)
+                        .foregroundStyle(selected ? Color(red: 0.04, green: 0.16, blue: 0.10) : .primary)
+                        .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(selected ? DashboardInk.ink : .black.opacity(0.05),
-                                    in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        .background {
+                            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            if selected {
+                                shape.fill(
+                                    LinearGradient(
+                                        colors: [Color(red: 0.62, green: 1.0, blue: 0.85), DashboardInk.green],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .overlay(shape.strokeBorder(.white.opacity(0.72), lineWidth: 1))
+                                .shadow(color: DashboardInk.green.opacity(0.32), radius: 8, y: 4)
+                            } else {
+                                shape.fill(.primary.opacity(0.06))
+                                    .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.75))
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -170,7 +211,7 @@ struct AppSettingsView: View {
     private func hint(_ text: String) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(DashboardInk.graphite)
+            .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

@@ -98,22 +98,68 @@ struct FloatingRemoteButton: View {
         ZStack(alignment: .topTrailing) {
             Circle()
                 .fill(.ultraThinMaterial)
-                .overlay(Circle().fill(.black.opacity(0.35)))
-                .overlay(Circle().strokeBorder(.white.opacity(0.42), lineWidth: 1))
+                .overlay(
+                    Circle().fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.30),
+                                Color.black.opacity(0.22),
+                                Color.white.opacity(0.10)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                )
+                .overlay(
+                    Circle().strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.86),
+                                DashboardInk.cyan.opacity(0.34),
+                                Color.white.opacity(0.26)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.25
+                    )
+                )
                 .overlay {
-                    Circle().fill(.white.opacity(0.28)).frame(width: 25, height: 25)
-                    Circle().fill(.white.opacity(0.94)).frame(width: 17, height: 17)
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [.white.opacity(0.42), .white.opacity(0.10)],
+                                center: .topLeading,
+                                startRadius: 2,
+                                endRadius: 14
+                            )
+                        )
+                        .frame(width: 26, height: 26)
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.white, Color(white: 0.90)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .frame(width: 16, height: 16)
+                        .shadow(color: .white.opacity(0.45), radius: 3)
                 }
-                .frame(width: 42, height: 42)
-                .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
+                .frame(width: 44, height: 44)
+                .shadow(color: .black.opacity(0.38), radius: 10, y: 4)
             if hasNotifications {
-                Circle().fill(.red).frame(width: 10, height: 10)
-                    .overlay(Circle().strokeBorder(.white, lineWidth: 1))
+                Circle()
+                    .fill(DashboardInk.coral)
+                    .frame(width: 10, height: 10)
+                    .overlay(Circle().strokeBorder(.white, lineWidth: 1.25))
+                    .shadow(color: DashboardInk.coral.opacity(0.6), radius: 4)
                     .offset(x: -1, y: 1)
             }
         }
-        .scaleEffect(moving ? 1.14 : 1)
-        .opacity(moving ? 1 : 0.87)
+        .scaleEffect(moving ? 1.15 : 1)
+        .opacity(moving ? 1 : 0.90)
     }
 
     private func openMenu() {

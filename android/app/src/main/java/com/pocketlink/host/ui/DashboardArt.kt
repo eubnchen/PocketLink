@@ -1,7 +1,6 @@
 package com.pocketlink.host.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -14,88 +13,61 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
-import kotlin.math.sin
-import kotlin.random.Random
 
 /** Local fallback. Nothing from the user's screen is needed to render the misty clock. */
 @Composable
 internal fun MistClockArt(modifier: Modifier) {
-    val night = isSystemInDarkTheme()
     Canvas(modifier.drawWithCache {
         val w = size.width
         val h = size.height
-        val random = Random(27)
-        val sky = Brush.verticalGradient(
-            if (night) listOf(Color(0xFFCDD2D4), Color(0xFF768891), Color(0xFF252E35))
-            else listOf(Color(0xFFE9E7DB), Color(0xFF98B2AA), Color(0xFF344D48))
+        val sky = Brush.linearGradient(
+            colors = listOf(Color(0xFF13264E), Color(0xFF134866), Color(0xFF0C1C32)),
+            start = Offset.Zero,
+            end = Offset(w, h)
         )
-        val sun = Offset(.64f * w, .22f * h)
-        val haze = Brush.radialGradient(
-            listOf(Color(0xBFFFFFF0), Color.Transparent), sun, .45f * w
+        val cyanGlow = Brush.radialGradient(
+            colors = listOf(Color(0x8866DCFF), Color.Transparent),
+            center = Offset(w * 0.78f, h * 0.20f),
+            radius = maxOf(w, h) * 0.56f
         )
-        val fog = Brush.verticalGradient(
-            listOf(Color.Transparent, Color(0x75D1DEDC), Color.Transparent),
-            startY = h * .28f, endY = h * .63f
+        val mintGlow = Brush.radialGradient(
+            colors = listOf(Color(0x663AE2A8), Color.Transparent),
+            center = Offset(w * 0.18f, h * 0.72f),
+            radius = maxOf(w, h) * 0.52f
         )
+        val waves = (0..2).map { layer ->
+            val shift = layer.toFloat()
+            val path = Path().apply {
+                moveTo(-8f, h)
+                lineTo(-8f, h * (0.58f + shift * 0.11f))
+                cubicTo(
+                    w * 0.32f, h * (0.42f + shift * 0.10f),
+                    w * 0.68f, h * (0.72f + shift * 0.08f),
+                    w + 8f, h * (0.48f + shift * 0.13f)
+                )
+                lineTo(w + 8f, h)
+                close()
+            }
+            val brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.17f - layer * 0.03f),
+                    Color.Black.copy(alpha = 0.28f + layer * 0.10f)
+                ),
+                startY = h * 0.44f,
+                endY = h
+            )
+            path to brush
+        }
         val shade = Brush.verticalGradient(
-            listOf(Color.Transparent, Color(0xA6101618), Color(0xED101619)),
-            startY = .29f * h, endY = h
+            colors = listOf(Color.Transparent, Color(0x96070D19)),
+            startY = h * 0.48f,
+            endY = h
         )
-        val tones = if (night) {
-            listOf(0xFF94A2A9, 0xFF718089, 0xFF475863, 0xFF303D46, 0xFF19242B)
-        } else {
-            listOf(0xFFAFBEAF, 0xFF94ADA4, 0xFF62867C, 0xFF365548, 0xFF1F3733)
-        }
-        val ridges = tones.mapIndexed { layer, rgb ->
-            val terrain = Path()
-            val trees = Path()
-            fun y(x: Float): Float {
-                val u = if (layer % 2 == 0) x else 1 - x
-                return h * (.42f + layer * .09f - .215f * u +
-                    .038f * sin(6 * u + layer) + .014f * sin(19 * u + layer) +
-                    .005f * sin(61 * u))
-            }
-            terrain.moveTo(0f, h)
-            for (n in 0..110) {
-                val t = n / 110f
-                terrain.lineTo(w * t, y(t))
-            }
-            terrain.lineTo(w, h)
-            terrain.close()
-            // Evergreen silhouettes become taller, coarser and darker towards the foreground.
-            repeat(82) {
-                val t = random.nextFloat()
-                val x = w * t
-                val root = y(t) + .015f * h
-                val height = (.032f + layer * .031f) * (.32f + random.nextFloat()) * h
-                val radius = height * (.13f + .09f * random.nextFloat())
-                trees.moveTo(x, root - height)
-                for (branch in 1..5) {
-                    val r = radius * branch / 5f
-                    val base = root - height * (5 - branch) / 5f
-                    trees.lineTo(x + r, base)
-                    trees.lineTo(x + .42f * r, base - .058f * height)
-                }
-                trees.lineTo(x - radius, root)
-                for (branch in 4 downTo 1) {
-                    val r = radius * branch / 5f
-                    val base = root - height * (5 - branch) / 5f
-                    trees.lineTo(x - .42f * r, base + .142f * height)
-                    trees.lineTo(x - r, base)
-                }
-                trees.close()
-            }
-            Triple(Color(rgb), terrain, trees)
-        }
         onDrawBehind {
             drawRect(sky)
-            drawRect(haze)
-            drawCircle(Color(0xD7FFFDEE), .053f * w, sun)
-            ridges.forEachIndexed { index, (tone, terrain, trees) ->
-                drawPath(terrain, tone)
-                drawPath(trees, tone)
-                if (index == 2) drawRect(fog)
-            }
+            drawRect(cyanGlow)
+            drawRect(mintGlow)
+            waves.forEach { (path, brush) -> drawPath(path, brush) }
             drawRect(shade)
         }
     }) {}

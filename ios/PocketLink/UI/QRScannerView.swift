@@ -16,15 +16,23 @@ struct QRScannerSheet: View {
                     CameraQRPreview { scanned in
                         handleUri(scanned)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 18)
-                            .stroke(Color.cyan.opacity(0.8), lineWidth: 2)
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [.white.opacity(0.75), DashboardInk.cyan.opacity(0.70), DashboardInk.green.opacity(0.65)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1.5
+                            )
                     )
+                    .shadow(color: DashboardInk.cyan.opacity(0.22), radius: 18, y: 8)
                     .frame(height: 300)
 
-                    RoundedRectangle(cornerRadius: 14)
-                        .strokeBorder(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 2, dash: [10]))
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.92), style: StrokeStyle(lineWidth: 2, dash: [12, 8]))
                         .frame(width: 210, height: 210)
                 }
                 .padding(.horizontal)
@@ -35,35 +43,49 @@ struct QRScannerSheet: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
 
-                Divider()
-
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("或手动粘贴配对链接 (pocketlink://pair?...)")
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
-                    HStack {
+                    HStack(spacing: 8) {
                         TextField("pocketlink://pair?v=1&...", text: $manualUri)
-                            .textFieldStyle(.roundedBorder)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         Button("导入") {
                             handleUri(manualUri)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(red: 0.04, green: 0.16, blue: 0.10))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(
+                            LinearGradient(
+                                colors: [Color(red: 0.62, green: 1.0, blue: 0.85), DashboardInk.green],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            in: Capsule()
+                        )
                         .disabled(manualUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
+                .padding(16)
+                .liquidGlass(radius: 24)
                 .padding(.horizontal)
 
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(DashboardInk.coral)
                         .padding(.horizontal)
                 }
                 Spacer()
             }
             .padding(.top)
+            .background { DashboardBackdrop() }
             .navigationTitle("扫码配对被控端")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

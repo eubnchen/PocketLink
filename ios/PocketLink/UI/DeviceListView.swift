@@ -96,28 +96,31 @@ struct DeviceListView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             Text("PocketLink")
                 .font(.system(size: 32, weight: .bold, design: .rounded))
-                .tracking(-1.25)
+                .tracking(-1.1)
                 .lineLimit(1)
                 .minimumScaleFactor(0.74)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             Button { showSettings = true } label: {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 18, weight: .medium))
-                    .frame(width: 43, height: 43)
-                    .background(.primary.opacity(0.08), in: Circle())
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .liquidGlassCapsule()
             }
             .accessibilityLabel("设置")
             Button { showScanner = true } label: {
                 Label("扫码配对", systemImage: "qrcode.viewfinder")
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.76)
-                    .padding(.horizontal, 13).frame(minHeight: 43)
-                    .background(.primary.opacity(0.08), in: Capsule())
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .liquidGlassCapsule(tint: DashboardInk.cyan)
             }
         }
         .buttonStyle(.plain)
@@ -168,23 +171,25 @@ struct DeviceListView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(device.name)
                             .font(.headline.weight(.bold))
+                            .foregroundStyle(.primary)
                             .lineLimit(2)
                         Text(review ? "点此调整旧版连接保护" : "直接连接 · " + settings.defaultQuality.label)
                             .font(.caption2)
-                            .foregroundStyle(DashboardInk.graphite)
+                            .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .minimumScaleFactor(0.79)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: review ? "gearshape" : "arrow.up.right")
                         .font(.system(size: 17, weight: .bold))
-                        .frame(width: 61, height: 37)
+                        .foregroundStyle(Color(red: 0.04, green: 0.16, blue: 0.10))
+                        .frame(width: 64, height: 39)
                         .background(LinearGradient(
-                            colors: [Color(red: 0.82, green: 1, blue: 0.9), DashboardInk.green],
+                            colors: [Color(red: 0.62, green: 1.0, blue: 0.85), DashboardInk.green],
                             startPoint: .top, endPoint: .bottom
                         ), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.67), lineWidth: 1))
-                        .shadow(color: DashboardInk.green.opacity(0.27), radius: 5, y: 3)
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.76), lineWidth: 1))
+                        .shadow(color: DashboardInk.green.opacity(0.36), radius: 10, y: 4)
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -224,11 +229,13 @@ struct DeviceListView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 38, height: 44)
+                    .foregroundStyle(.primary)
+                    .frame(width: 40, height: 40)
+                    .liquidGlassCapsule()
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("设备选项")
-            .tint(DashboardInk.ink)
+            .tint(.primary)
         }
     }
 
@@ -278,17 +285,26 @@ struct DeviceListView: View {
     private var settingsLink: some View {
         Button { showSettings = true } label: {
             HStack(spacing: 10) {
-                Image(systemName: "slider.horizontal.3").font(.headline)
-                Text("画质、剪贴板与悬浮球设置")
+                Image(systemName: "slider.horizontal.3")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DashboardInk.cyan)
+                    .frame(width: 30, height: 30)
+                    .background(DashboardInk.cyan.opacity(0.14), in: Circle())
+                Text("画质、剪贴板与操控设置")
                     .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
                 Spacer(minLength: 0)
                 Text(settings.hudStyle == .floatingBall ? "悬浮圆点" : "底部栏")
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(.primary.opacity(0.07), in: Capsule())
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
             }
-            .padding(15)
-            .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 20))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .liquidGlass(radius: 24, elevated: false)
         }
         .buttonStyle(.plain)
     }
@@ -298,40 +314,57 @@ struct DeviceListView: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 7) {
                     Image(systemName: "iphone.and.arrow.forward")
-                        .font(.title)
+                        .font(.title2.weight(.semibold))
                         .padding(14)
-                        .background(.black.opacity(0.78), in: Circle())
-                    Spacer(minLength: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
+                    Spacer(minLength: 42)
                     Text("欢迎使用 PocketLink")
                         .font(.title2.bold())
                     Text("免账号、端到端加密、不占系统 VPN 的手机远控")
                         .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.86))
                 }
-                .padding(18)
+                .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .foregroundStyle(.white)
                 .background { MistLandscape() }
-                .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
-                VStack(alignment: .leading, spacing: 18) {
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(.white.opacity(0.32), lineWidth: 1)
+                )
+                VStack(alignment: .leading, spacing: 16) {
                     stepRow("1", "在安卓手机打开 PocketLink 完成 4 步初始化引导")
                     stepRow("2", "点击下方「扫码配对」扫描安卓端首页二维码")
                     stepRow("3", "点击设备卡片即可随时唤醒并流畅操控")
                 }
-                .padding(.horizontal, 10).padding(.bottom, 12)
+                .padding(.horizontal, 10).padding(.bottom, 10)
             }
-            .padding(10)
-            .dashboardPaper(radius: 30)
+            .padding(12)
+            .liquidGlass(radius: 32)
             Button { showScanner = true } label: {
                 Label("扫码配对安卓手机", systemImage: "qrcode.viewfinder")
-                    .font(.headline)
-                    .foregroundStyle(DashboardInk.ink)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(Color(red: 0.04, green: 0.16, blue: 0.10))
                     .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(DashboardInk.green, in: Capsule())
+                    .background(
+                        LinearGradient(
+                            colors: [Color(red: 0.60, green: 1.0, blue: 0.84), DashboardInk.green],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: Capsule()
+                    )
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.70), lineWidth: 1))
+                    .shadow(color: DashboardInk.green.opacity(0.36), radius: 14, y: 6)
             }
             Button { showSettings = true } label: {
                 Label("查看画质与操控设置", systemImage: "slider.horizontal.3")
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .liquidGlassCapsule()
             }
         }
         .buttonStyle(.plain)
@@ -342,11 +375,18 @@ struct DeviceListView: View {
             Text(number)
                 .font(.caption.monospacedDigit().bold())
                 .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(DashboardInk.ink, in: Circle())
+                .frame(width: 24, height: 24)
+                .background(
+                    LinearGradient(
+                        colors: [DashboardInk.cyan, DashboardInk.indigo],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    in: Circle()
+                )
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(DashboardInk.graphite)
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
