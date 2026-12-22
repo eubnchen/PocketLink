@@ -104,6 +104,7 @@ final class WebRtcController: NSObject, ObservableObject {
     private var wantsReference = false
     // Keep the two-frame recovery rule across automatic transport replacement.
     private var lastPictureWasProtected = false
+    private var loggedFirstFrame = false
     private var foreground = false
     private var touches: [Int32: (Double, Double)] = [:]
     private let videoQueue = DispatchQueue(label: "com.pocketlink.ios.video.ingest", qos: .userInteractive)
@@ -196,6 +197,7 @@ final class WebRtcController: NSObject, ObservableObject {
     private func beginTransport() {
         guard running else { return }
         sessionId = UUID().uuidString.lowercased()
+        loggedFirstFrame = false
         diagnostics.reset(at: uptime)
         state = .connecting(retries.attempts == 0 ? "正在连接信令服务…" : "正在重新建立加密连接…")
         health.negotiating(at: uptime)
@@ -433,6 +435,7 @@ final class WebRtcController: NSObject, ObservableObject {
         let initiallyBlack = screen.black || lastPictureWasProtected
         let id = UUID()
         monitorID = id
+        loggedFirstFrame = false
         reference = nil
         cancelTouches()
         screen.awaitPicture()
@@ -476,7 +479,10 @@ final class WebRtcController: NSObject, ObservableObject {
         diagnostics.framesRendered += 1
         diagnostics.displayStatus = "rendering"
         if screen.waitingForPicture {
-            diagnostics.record("first_frame \(width)x\(height)\(isKeyFrame ? " idr" : "")", at: uptime)
+            if !loggedFirstFrame {
+                loggedFirstFrame = true
+                diagnostics.record("first_frame \(width)x\(height)\(isKeyFrame ? " idr" : "")", at: uptime)
+            }
             if !screen.black && !lastPictureWasProtected {
                 receivedPicture()
                 reference = nil
@@ -547,7 +553,11 @@ final class WebRtcController: NSObject, ObservableObject {
     private func receivePicture(_ event: RemoteFrameMonitor.Window.Change) {
         switch event {
         case .black(let sample):
-            lastPictureWasProtected = true
+            // Only mark protected-app persistence when unlocked; lockscreen PIN black frames
+            // must never trap subsequent live frames behind waitingForPicture.
+            if screen.lock == nil || screen.lock == .open {
+                lastPictureWasProtected = true
+            }
             receivedPicture()
             if screen.screenOn != false { beforePrompt.cancel() }
             cancelTouches()
@@ -580,6 +590,7 @@ final class WebRtcController: NSObject, ObservableObject {
         let refresh = screen.updateLock(value, screenOn: screenOn)
         if screen.lock == .open {
             autoUnlock.clearOnOpen()
+            if !screen.black { lastPictureWasProtected = false }
         }
         if ConnectionWake.invalidatesApproval(from: old, to: screen.lock,
                                              previousOn: previousOn, screenOn: screenOn) {
@@ -694,12 +705,14 @@ final class WebRtcController: NSObject, ObservableObject {
             let reqId = UUID().uuidString.lowercased()
             guard autoUnlock.beginRequest(id: reqId) else { return }
             lockNotice = "\(ControlAccess.name)已通过，正在解锁 \(device.name)…"
+            diagnostics.lastUnlockStatus = "sending"
             diagnostics.record("unlock_send", at: uptime)
             sendControlJson(["t": "unlock_device", "request": reqId])
             followLockTransition()
             Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(10))
+                try? await Task.sleep(for: .seconds(12))
                 guard let self, self.autoUnlock.activeRequestId == reqId else { return }
+                self.diagnostics.lastUnlockStatus = "timeout"
                 self.diagnostics.record("unlock_timeout", at: self.uptime)
                 _ = self.autoUnlock.handleResult(request: reqId, status: "timeout")
                 self.lockNotice = self.autoUnlock.banner?.message
@@ -1198,7 +1211,9 @@ final class WebRtcController: NSObject, ObservableObject {
             let detail = SessionDiagnostics.sanitizeToken(obj["detail"] as? String)
             let on = obj["screenOn"] as? Bool
             if let on { telemetry.screenOn = on }
-            diagnostics.record("unlock_\(status)\(detail.isEmpty ? "" : ":\(detail)")", at: uptime)
+            let combined = detail.isEmpty ? status : "\(status):\(detail)"
+            diagnostics.lastUnlockStatus = combined
+            diagnostics.record("unlock_\(combined)", at: uptime)
             _ = autoUnlock.handleResult(request: reqId, status: status)
             updateLock(obj["lockState"] as? String,
                        screenOn: on,

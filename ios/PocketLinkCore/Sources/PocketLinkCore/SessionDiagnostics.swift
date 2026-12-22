@@ -33,6 +33,7 @@ public struct SessionDiagnostics: Equatable, Sendable {
     public var screenOn: Bool?
     public var waitingForPicture: Bool = true
     public var black: Bool = false
+    public var lastUnlockStatus: String = ""
     public private(set) var events: [SessionDiagnosticEvent] = []
 
     public init() {}
@@ -83,6 +84,7 @@ public struct SessionDiagnostics: Equatable, Sendable {
             "PocketLink 诊断摘要 v\(appVersion)",
             "路由: \(route.rawValue) | 后端: \(backend.isEmpty ? "unknown" : backend) | 阶段: \(hostStage)\(hostDetail.isEmpty ? "" : " (\(hostDetail))")",
             "锁屏: \(lockState) | 屏幕: \(powerText) | 等首帧: \(waitingForPicture ? "是" : "否") | 黑帧保护: \(black ? "是" : "否")",
+            "自动解锁: \(lastUnlockStatus.isEmpty ? "未触发" : lastUnlockStatus)",
             "安卓发送: frames=\(hostFramesSent), keyframes=\(hostKeyframesSent)",
             "iPhone 接收: chunks=\(chunksReceived), assembled=\(framesAssembled), idr=\(keyframesAssembled), rendered=\(framesRendered)",
             "渲染器: \(displayStatus)\(lastDisplayError.isEmpty ? "" : " [\(lastDisplayError)]") | 旁路检测: \(monitorStatus)",

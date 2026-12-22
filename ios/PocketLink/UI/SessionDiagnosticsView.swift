@@ -19,6 +19,9 @@ struct SessionDiagnosticsView: View {
                     }
                     row("锁屏 / 亮屏", "\(controller.screen.lock?.rawValue ?? "legacy") / \(powerLabel)")
                     row("等待首帧 / 黑帧", "\(controller.screen.waitingForPicture ? "是" : "否") / \(controller.screen.black ? "是" : "否")")
+                    if !controller.diagnostics.lastUnlockStatus.isEmpty {
+                        row("自动解锁状态", controller.diagnostics.lastUnlockStatus)
+                    }
                 }
 
                 Section("视频管线计数") {

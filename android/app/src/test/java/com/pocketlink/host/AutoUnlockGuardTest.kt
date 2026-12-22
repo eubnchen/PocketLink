@@ -2,12 +2,16 @@ package com.pocketlink.host
 
 import android.view.KeyEvent
 import com.pocketlink.host.crypto.AutoUnlockPinValidator
+import com.pocketlink.host.service.KeyguardUiProbeParser
+import com.pocketlink.host.service.KeyguardUiProbeResult
 import com.pocketlink.host.service.LockWindowGuard
 import com.pocketlink.host.service.LockWindowVerdict
+import com.pocketlink.host.service.NotificationCountParser
 import com.pocketlink.host.service.PinKeyMapper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoUnlockGuardTest {
@@ -73,5 +77,38 @@ class AutoUnlockGuardTest {
         assertEquals(KeyEvent.KEYCODE_9, PinKeyMapper.mapChar('9')?.keyCode)
         assertEquals(0, PinKeyMapper.mapChar('a')?.metaState)
         assertEquals(KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON, PinKeyMapper.mapChar('A')?.metaState)
+    }
+
+    @Test fun parsesKeyguardUiHelperOutputAndBlocksUnsafeStates() {
+        val ready = """
+            STATUS=KEYPAD_READY
+            SCREEN=1220x2712
+            PKG=com.android.systemui
+            DIGITS=0:610,2210;1:305,1520;2:610,1520;3:915,1520;4:305,1750;5:610,1750;6:915,1750;7:305,1980;8:610,1980;9:915,1980
+            ENTER=915,2210
+            __PL_END__
+        """.trimIndent()
+        val parsed = KeyguardUiProbeParser.parse(ready)
+        assertTrue(parsed is KeyguardUiProbeResult.KeypadReady)
+        val keypad = parsed as KeyguardUiProbeResult.KeypadReady
+        assertEquals(1220, keypad.screenWidth)
+        assertEquals(2712, keypad.screenHeight)
+        assertEquals(10, keypad.digits.size)
+        assertEquals(610, keypad.digits['2']?.x)
+        assertEquals(2210, keypad.enterButton?.y)
+
+        val sim = KeyguardUiProbeParser.parse("STATUS=BLOCKED_SIM_PIN\nDETAIL=sim_node\n__PL_END__")
+        assertTrue(sim is KeyguardUiProbeResult.BlockedSimPin)
+
+        val overlay = KeyguardUiProbeParser.parse("STATUS=BLOCKED_OVERLAY\nDETAIL=mistouch\n__PL_END__")
+        assertTrue(overlay is KeyguardUiProbeResult.BlockedOverlay)
+    }
+
+    @Test fun estimatesCollapsedWeChatNotificationCountsAccurately() {
+        assertEquals(1, NotificationCountParser.estimateCount(0, 0, 0, "微信", "你好", null))
+        assertEquals(3, NotificationCountParser.estimateCount(0, 0, 0, "张三", "[3条] 张三: 在吗", null))
+        assertEquals(5, NotificationCountParser.estimateCount(0, 0, 0, "微信", "2个联系人发来5条消息", null))
+        assertEquals(4, NotificationCountParser.estimateCount(4, 0, 0, "微信", "新消息", null))
+        assertEquals(6, NotificationCountParser.estimateCount(1, 6, 2, "微信", "新消息", null))
     }
 }

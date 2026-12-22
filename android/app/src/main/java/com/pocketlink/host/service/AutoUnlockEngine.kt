@@ -69,11 +69,13 @@ internal object PinKeyMapper {
 
 /**
  * Executes a single guarded remote unlock sequence on Android after iPhone Face ID confirmation:
- * 1. Verifies user is unlocked (non-BFU) and device is actually locked.
- * 2. Wakes the display and probes UID 2000 window focus to reject SIM PIN, calls,
- *    pocket/anti-mistouch overlays, occluded screens, and non-SystemUI apps.
- * 3. Swipes up to summon the keyguard bouncer and re-verifies the window focus.
- * 4. Injects the locally encrypted credential at most once and verifies unlock state.
+ * 1. Verifies user is unlocked (non-BFU), device is locked, and SIM is not requesting PIN/PUK.
+ * 2. Wakes the display and swipes up to summon the keyguard bouncer.
+ * 3. Invokes the UID 2000 UiAutomation helper (KeyguardUiHelper) to inspect interactive windows,
+ *    reject SIM/pocket/call/third-party overlays, confirm dual-sample layout stability, and locate
+ *    the exact screen coordinates of every digit button (0-9).
+ * 4. Taps the verified digit buttons directly (works even on custom OEM numeric keypads that ignore
+ *    KEYCODE_0..9) or injects keycodes on a verified alphanumeric SystemUI password field.
  */
 internal class AutoUnlockEngine(
     private val context: Context,
@@ -83,6 +85,8 @@ internal class AutoUnlockEngine(
     companion object {
         private const val TAG = "PocketLinkUnlock"
         private const val SWIPE_POINTER_ID = 0x504C_0001L
+        private const val TAP_POINTER_ID = 0x504C_0002L
+        private const val SIM_STATE_CMD = "printf 'SIM=%s\\n__PL_END__\\n' \"$(getprop gsm.sim.state 2>/dev/null)\""
     }
 
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -117,7 +121,7 @@ internal class AutoUnlockEngine(
         if (!powerManager.isInteractive) {
             val woke = runCatching { synchronized(writer) { wake(writer) } }.isSuccess
             if (!woke) return UnlockExecutionResult(UnlockResultStatus.FAILED, "wake_failed")
-            val wakeDeadline = SystemClock.elapsedRealtime() + 2_000L
+            val wakeDeadline = SystemClock.elapsedRealtime() + 2_200L
             while (isSessionActive() && !powerManager.isInteractive &&
                 SystemClock.elapsedRealtime() < wakeDeadline
             ) {
@@ -126,7 +130,7 @@ internal class AutoUnlockEngine(
             if (!powerManager.isInteractive) {
                 return UnlockExecutionResult(UnlockResultStatus.FAILED, "wake_timeout")
             }
-            delay(260L)
+            delay(320L)
         }
 
         if (!isSessionActive()) return UnlockExecutionResult(UnlockResultStatus.FAILED, "cancelled")
@@ -135,55 +139,147 @@ internal class AutoUnlockEngine(
             return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "after_wake")
         }
 
-        // 2. First UID 2000 window verification BEFORE touching the screen.
-        val preGuard = probeWindow(backendId)
-        guardFailure(preGuard)?.let { return it }
+        // 2. Fast SIM PIN/PUK property guard before touching the screen.
+        if (isSimPinRequired(backendId)) {
+            return UnlockExecutionResult(UnlockResultStatus.BLOCKED_SIM_PIN, "sim_prop")
+        }
 
-        // 3. Swipe up to open the PIN bouncer (or dismiss swipe-only lock).
+        // 3. Summon the PIN bouncer (up to 2 upward swipes; uses zero PIN attempts).
         val (width, height) = resolveDimensions(getDimensions)
-        if (!performSwipeUp(writer, width, height, isSessionActive)) {
-            return UnlockExecutionResult(UnlockResultStatus.FAILED, "swipe_failed")
-        }
-        delay(500L)
+        var probe: KeyguardUiProbeResult = probeKeyguardUi(backendId)
 
-        if (!isSessionActive()) return UnlockExecutionResult(UnlockResultStatus.FAILED, "cancelled")
-        val afterSwipeState = ScreenGuard.state(context)
-        if (afterSwipeState == LockState.OPEN) {
-            runCatching { writer.resetVideo() }
-            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "swipe_unlocked")
-        }
-        if (initialLock == LockState.SHOWING && afterSwipeState == LockState.SHOWING) {
-            delay(300L)
+        for (swipeAttempt in 0..1) {
+            if (!isSessionActive()) return UnlockExecutionResult(UnlockResultStatus.FAILED, "cancelled")
             if (ScreenGuard.state(context) == LockState.OPEN) {
                 runCatching { writer.resetVideo() }
-                return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "swipe_unlocked")
+                return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "unlocked_before_input")
             }
-            return UnlockExecutionResult(UnlockResultStatus.FAILED, "swipe_still_locked")
-        }
-        if (afterSwipeState != LockState.AUTH_REQUIRED) {
-            return UnlockExecutionResult(UnlockResultStatus.FAILED, "state_${afterSwipeState.wire}")
+            when (probe) {
+                is KeyguardUiProbeResult.BlockedSimPin ->
+                    return UnlockExecutionResult(UnlockResultStatus.BLOCKED_SIM_PIN, probe.detail)
+                is KeyguardUiProbeResult.BlockedOverlay ->
+                    return UnlockExecutionResult(UnlockResultStatus.BLOCKED_OVERLAY, probe.detail)
+                is KeyguardUiProbeResult.KeypadReady,
+                is KeyguardUiProbeResult.PasswordField -> break
+                else -> {
+                    val startFrac = if (swipeAttempt == 0) 0.84f else 0.88f
+                    val endFrac = if (swipeAttempt == 0) 0.20f else 0.16f
+                    val stepDelay = if (swipeAttempt == 0) 24L else 28L
+                    if (!performSwipeUp(writer, width, height, startFrac, endFrac, stepDelay, isSessionActive)) {
+                        return UnlockExecutionResult(UnlockResultStatus.FAILED, "swipe_failed")
+                    }
+                    delay(if (swipeAttempt == 0) 520L else 620L)
+                    if (ScreenGuard.state(context) == LockState.OPEN) {
+                        runCatching { writer.resetVideo() }
+                        return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "swipe_unlocked")
+                    }
+                    if (initialLock == LockState.SHOWING) {
+                        if (awaitUnlocked(isSessionActive, timeoutMs = 500L)) {
+                            runCatching { writer.resetVideo() }
+                            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "swipe_unlocked")
+                        }
+                        if (swipeAttempt == 1) {
+                            return UnlockExecutionResult(UnlockResultStatus.FAILED, "swipe_still_locked")
+                        }
+                        continue
+                    }
+                    probe = probeKeyguardUi(backendId)
+                }
+            }
         }
 
-        // 4. Second UID 2000 window verification right on the bouncer BEFORE injecting credential.
-        val bouncerGuard = probeWindow(backendId)
-        guardFailure(bouncerGuard)?.let { return it }
+        if (!isSessionActive()) return UnlockExecutionResult(UnlockResultStatus.FAILED, "cancelled")
+        if (ScreenGuard.state(context) == LockState.OPEN) {
+            runCatching { writer.resetVideo() }
+            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "unlocked_on_bouncer")
+        }
 
-        // 5. Decrypt locally stored credential and inject once (buffers wiped in finally).
-        val injected = vault.withDecryptedPin { pinChars ->
-            injectCredential(writer, pinChars, isSessionActive)
+        // 4. Execute a single credential entry based on verified UI structure.
+        return when (val finalProbe = probe) {
+            is KeyguardUiProbeResult.BlockedSimPin ->
+                UnlockExecutionResult(UnlockResultStatus.BLOCKED_SIM_PIN, finalProbe.detail)
+            is KeyguardUiProbeResult.BlockedOverlay ->
+                UnlockExecutionResult(UnlockResultStatus.BLOCKED_OVERLAY, finalProbe.detail)
+            is KeyguardUiProbeResult.KeypadReady ->
+                unlockWithVerifiedKeypad(writer, width, height, finalProbe, isSessionActive)
+            is KeyguardUiProbeResult.PasswordField ->
+                unlockWithKeycodes(writer, finalProbe.pkg, isSessionActive)
+            is KeyguardUiProbeResult.NoKeypad ->
+                UnlockExecutionResult(
+                    UnlockResultStatus.FAILED,
+                    "no_keypad_${finalProbe.detail}_${finalProbe.pkgs.take(18)}"
+                )
+            is KeyguardUiProbeResult.HelperError ->
+                UnlockExecutionResult(UnlockResultStatus.FAILED, "ui_${finalProbe.detail}")
+        }
+    }
+
+    private suspend fun unlockWithVerifiedKeypad(
+        writer: ScrcpyControlWriter,
+        videoWidth: Int,
+        videoHeight: Int,
+        keypad: KeyguardUiProbeResult.KeypadReady,
+        isSessionActive: () -> Boolean
+    ): UnlockExecutionResult {
+        val physW = if (keypad.screenWidth >= 200) keypad.screenWidth else resolvePhysicalDimensions().first
+        val physH = if (keypad.screenHeight >= 200) keypad.screenHeight else resolvePhysicalDimensions().second
+
+        val modeResult = vault.withDecryptedPin { pinChars ->
+            val allDigits = pinChars.all { it in '0'..'9' }
+            if (allDigits) {
+                tapDigits(writer, pinChars, keypad, physW, physH, videoWidth, videoHeight, isSessionActive)
+            } else {
+                injectCredentialKeycodes(writer, pinChars, isSessionActive)
+            }
         } ?: return UnlockExecutionResult(UnlockResultStatus.NOT_CONFIGURED, "decrypt_unavailable")
 
-        if (!injected) {
-            return UnlockExecutionResult(UnlockResultStatus.FAILED, "inject_failed")
+        if (!modeResult) {
+            return UnlockExecutionResult(UnlockResultStatus.FAILED, "tap_failed")
         }
 
-        // 6. Wait for auto-confirm numeric PINs (common on HyperOS 4/6-digit PINs).
+        // Auto-confirm numeric PINs (standard on 4/6-digit HyperOS lockscreens).
+        if (awaitUnlocked(isSessionActive, timeoutMs = 800L)) {
+            runCatching { writer.resetVideo() }
+            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "keypad_auto")
+        }
+
+        // Manual-confirm PINs: tap the verified confirm/OK button once, else send one Enter.
+        if (isSessionActive() && ScreenGuard.state(context) == LockState.AUTH_REQUIRED) {
+            val enter = keypad.enterButton
+            if (enter != null) {
+                tapPoint(writer, enter, physW, physH, videoWidth, videoHeight)
+            } else {
+                runCatching {
+                    synchronized(writer) {
+                        writer.injectKeycode(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+                        writer.injectKeycode(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)
+                    }
+                }
+            }
+            if (awaitUnlocked(isSessionActive, timeoutMs = 1_100L)) {
+                runCatching { writer.resetVideo() }
+                return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "keypad_confirm")
+            }
+        }
+
+        Log.w(TAG, "Keypad auto-unlock finished but device remains locked (pkg=${keypad.pkg})")
+        return UnlockExecutionResult(UnlockResultStatus.PIN_REJECTED, "keypad_${keypad.pkg}")
+    }
+
+    private suspend fun unlockWithKeycodes(
+        writer: ScrcpyControlWriter,
+        pkg: String,
+        isSessionActive: () -> Boolean
+    ): UnlockExecutionResult {
+        val injected = vault.withDecryptedPin { pinChars ->
+            injectCredentialKeycodes(writer, pinChars, isSessionActive)
+        } ?: return UnlockExecutionResult(UnlockResultStatus.NOT_CONFIGURED, "decrypt_unavailable")
+
+        if (!injected) return UnlockExecutionResult(UnlockResultStatus.FAILED, "inject_failed")
         if (awaitUnlocked(isSessionActive, timeoutMs = 650L)) {
             runCatching { writer.resetVideo() }
-            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "auto_confirm")
+            return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "key_auto")
         }
-
-        // 7. If still locked (manual-confirm PIN or password), send one Enter key once.
         if (isSessionActive() && ScreenGuard.state(context) == LockState.AUTH_REQUIRED) {
             runCatching {
                 synchronized(writer) {
@@ -193,33 +289,32 @@ internal class AutoUnlockEngine(
             }
             if (awaitUnlocked(isSessionActive, timeoutMs = 1_000L)) {
                 runCatching { writer.resetVideo() }
-                return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "enter_confirm")
+                return UnlockExecutionResult(UnlockResultStatus.UNLOCKED, "key_enter")
             }
         }
-
-        Log.w(TAG, "Auto-unlock finished but device remains locked (guard=${bouncerGuard.focusToken})")
-        return UnlockExecutionResult(UnlockResultStatus.PIN_REJECTED, bouncerGuard.focusToken)
+        return UnlockExecutionResult(UnlockResultStatus.PIN_REJECTED, "pwd_$pkg")
     }
 
-    private suspend fun probeWindow(backendId: String): LockWindowReport {
+    private suspend fun isSimPinRequired(backendId: String): Boolean {
+        val out = runCatching {
+            activationManager.runShellCommand(backendId, SIM_STATE_CMD, 1_500L)
+        }.getOrNull().orEmpty().uppercase()
+        return out.contains("PIN_REQUIRED") || out.contains("PUK_REQUIRED")
+    }
+
+    private suspend fun probeKeyguardUi(backendId: String): KeyguardUiProbeResult {
+        val apkPath = context.applicationInfo.sourceDir
+        if (apkPath.isNullOrBlank()) {
+            return KeyguardUiProbeResult.HelperError("no_apk_path")
+        }
+        val escaped = apkPath.replace("'", "'\\''")
+        val cmd = "CLASSPATH='$escaped' app_process / com.pocketlink.host.shell.KeyguardUiHelper 2>&1; printf '\\n__PL_END__\\n'"
         val output = runCatching {
-            activationManager.runShellCommand(backendId, LockWindowGuard.SHELL_PROBE_COMMAND, 2_000L)
+            activationManager.runShellCommand(backendId, cmd, 4_500L)
         }.getOrNull()
-        val report = LockWindowGuard.evaluate(output)
-        Log.i(TAG, "LockWindowGuard verdict=${report.verdict.wire} focus=${report.focusToken}")
-        return report
-    }
-
-    private fun guardFailure(report: LockWindowReport): UnlockExecutionResult? = when (report.verdict) {
-        LockWindowVerdict.ALLOW_KEYGUARD -> null
-        LockWindowVerdict.BLOCKED_SIM_PIN ->
-            UnlockExecutionResult(UnlockResultStatus.BLOCKED_SIM_PIN, report.focusToken)
-        LockWindowVerdict.BLOCKED_OVERLAY ->
-            UnlockExecutionResult(UnlockResultStatus.BLOCKED_OVERLAY, report.focusToken)
-        LockWindowVerdict.BLOCKED_OCCLUDED, LockWindowVerdict.BLOCKED_UNTRUSTED_WINDOW ->
-            UnlockExecutionResult(UnlockResultStatus.BLOCKED_WINDOW, report.focusToken)
-        LockWindowVerdict.PROBE_UNAVAILABLE ->
-            UnlockExecutionResult(UnlockResultStatus.FAILED, "probe_unavailable")
+        val parsed = KeyguardUiProbeParser.parse(output)
+        Log.i(TAG, "KeyguardUiHelper result=$parsed")
+        return parsed
     }
 
     private suspend fun awaitWriter(
@@ -247,6 +342,10 @@ internal class AutoUnlockEngine(
     private fun resolveDimensions(getDimensions: () -> Pair<Int, Int>): Pair<Int, Int> {
         val (w, h) = getDimensions()
         if (w >= 200 && h >= 200) return w to h
+        return resolvePhysicalDimensions()
+    }
+
+    private fun resolvePhysicalDimensions(): Pair<Int, Int> {
         val metrics = context.resources.displayMetrics
         return metrics.widthPixels.coerceAtLeast(720) to metrics.heightPixels.coerceAtLeast(1280)
     }
@@ -255,15 +354,18 @@ internal class AutoUnlockEngine(
         writer: ScrcpyControlWriter,
         width: Int,
         height: Int,
+        startFrac: Float,
+        endFrac: Float,
+        stepDelayMs: Long,
         isSessionActive: () -> Boolean
     ): Boolean = runCatching {
         val x = width / 2
-        val startY = (height * 0.78f).toInt().coerceIn(1, height - 1)
-        val endY = (height * 0.28f).toInt().coerceIn(1, height - 1)
+        val startY = (height * startFrac).toInt().coerceIn(1, height - 1)
+        val endY = (height * endFrac).toInt().coerceIn(1, height - 1)
         synchronized(writer) {
             writer.injectTouch(MotionEvent.ACTION_DOWN, SWIPE_POINTER_ID, x, startY, width, height, 0xFFFF)
         }
-        val steps = 8
+        val steps = 10
         for (i in 1..steps) {
             if (!isSessionActive()) {
                 synchronized(writer) {
@@ -271,7 +373,7 @@ internal class AutoUnlockEngine(
                 }
                 return@runCatching false
             }
-            delay(20L)
+            delay(stepDelayMs)
             val y = startY + ((endY - startY) * i) / steps
             synchronized(writer) {
                 writer.injectTouch(MotionEvent.ACTION_MOVE, SWIPE_POINTER_ID, x, y, width, height, 0xFFFF)
@@ -284,7 +386,47 @@ internal class AutoUnlockEngine(
         true
     }.getOrDefault(false)
 
-    private fun injectCredential(
+    private fun tapDigits(
+        writer: ScrcpyControlWriter,
+        pinChars: CharArray,
+        keypad: KeyguardUiProbeResult.KeypadReady,
+        physW: Int,
+        physH: Int,
+        videoW: Int,
+        videoH: Int,
+        isSessionActive: () -> Boolean
+    ): Boolean = runCatching {
+        for (ch in pinChars) {
+            if (!isSessionActive()) return@runCatching false
+            if (ScreenGuard.state(context) == LockState.OPEN) return@runCatching true
+            val pt = keypad.digits[ch] ?: return@runCatching false
+            if (!tapPoint(writer, pt, physW, physH, videoW, videoH)) return@runCatching false
+            Thread.sleep(95L)
+        }
+        true
+    }.getOrDefault(false)
+
+    private fun tapPoint(
+        writer: ScrcpyControlWriter,
+        pt: KeypadPoint,
+        physW: Int,
+        physH: Int,
+        videoW: Int,
+        videoH: Int
+    ): Boolean = runCatching {
+        val sx = ((pt.x.toLong() * videoW) / physW.coerceAtLeast(1)).toInt().coerceIn(0, videoW - 1)
+        val sy = ((pt.y.toLong() * videoH) / physH.coerceAtLeast(1)).toInt().coerceIn(0, videoH - 1)
+        synchronized(writer) {
+            writer.injectTouch(MotionEvent.ACTION_DOWN, TAP_POINTER_ID, sx, sy, videoW, videoH, 0xFFFF)
+        }
+        Thread.sleep(38L)
+        synchronized(writer) {
+            writer.injectTouch(MotionEvent.ACTION_UP, TAP_POINTER_ID, sx, sy, videoW, videoH, 0)
+        }
+        true
+    }.getOrDefault(false)
+
+    private fun injectCredentialKeycodes(
         writer: ScrcpyControlWriter,
         pinChars: CharArray,
         isSessionActive: () -> Boolean

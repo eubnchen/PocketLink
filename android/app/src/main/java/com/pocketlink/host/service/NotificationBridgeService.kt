@@ -1,9 +1,36 @@
 package com.pocketlink.host.service
 
 import android.app.Notification
+import android.os.Build
+import android.os.Parcelable
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.util.concurrent.CopyOnWriteArrayList
+
+internal object NotificationCountParser {
+    private val bracketPattern = Regex("\\[(\\d{1,3})\\s*条]")
+    private val summaryPattern = Regex("(\\d{1,3})\\s*条(?:未读|新)?消息")
+
+    fun estimateCount(
+        number: Int,
+        messagesCount: Int,
+        textLinesCount: Int,
+        title: String?,
+        text: String?,
+        subText: String?
+    ): Int {
+        var best = maxOf(1, number.coerceIn(0, 999), messagesCount.coerceIn(0, 999), textLinesCount.coerceIn(0, 999))
+        for (sample in listOfNotNull(title, text, subText)) {
+            bracketPattern.find(sample)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { n ->
+                if (n in 1..999) best = maxOf(best, n)
+            }
+            summaryPattern.find(sample)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { n ->
+                if (n in 1..999) best = maxOf(best, n)
+            }
+        }
+        return best
+    }
+}
 
 data class SyncedNotificationItem(
     val id: String,
@@ -58,14 +85,45 @@ class NotificationBridgeService : NotificationListenerService() {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
     }.getOrDefault(if (pkg == "com.tencent.mm") "微信" else pkg)
 
+    @Suppress("DEPRECATION")
+    private fun extractMessageCount(entry: StatusBarNotification): Int {
+        val notification = entry.notification ?: return 1
+        val extras = notification.extras
+        val messagesCount = if (extras != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)?.size ?: 0
+            } else {
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.size ?: 0
+            }
+        } else 0
+        val linesCount = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size ?: 0
+        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = (extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            ?: extras?.getCharSequence(Notification.EXTRA_TEXT))?.toString()
+        val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+        return NotificationCountParser.estimateCount(
+            number = notification.number,
+            messagesCount = messagesCount,
+            textLinesCount = linesCount,
+            title = title,
+            text = text,
+            subText = subText
+        )
+    }
+
     private fun refreshCounts() {
         val counts = runCatching {
+            val totals = LinkedHashMap<String, Int>()
             activeNotifications?.asSequence()?.filter { entry ->
                 entry.packageName != packageName && entry.packageName != "android" &&
                     entry.packageName != "com.android.systemui" && entry.isClearable &&
                     entry.notification.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY) == 0
-            }?.groupingBy { it.packageName }?.eachCount()?.map { (pkg, n) -> appName(pkg) to n }
-                ?.sortedByDescending { it.second }
+            }?.forEach { entry ->
+                val pkg = entry.packageName ?: return@forEach
+                totals[pkg] = (totals[pkg] ?: 0) + extractMessageCount(entry)
+            }
+            totals.map { (pkg, n) -> appName(pkg) to n }
+                .sortedByDescending { it.second }
         }.getOrNull()
         HostDashboard.setNotifications(counts)
     }

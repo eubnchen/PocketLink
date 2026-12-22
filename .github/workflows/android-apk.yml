@@ -87,19 +87,19 @@ jobs:
           trap 'rm -f "$ANDROID_SIGNING_KEYSTORE"; rmdir "$keydir"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ANDROID_SIGNING_KEYSTORE"
           unset KEYSTORE_BASE64
-          bash android/sign-apk.sh release input/release/app-release-unsigned.apk dist/PocketLink-Android-v1.4.0.apk
-          bash android/sign-apk.sh preview input/preview/app-preview-unsigned.apk dist/PocketLink-Android-v1.4.0-preview.apk
+          bash android/sign-apk.sh release input/release/app-release-unsigned.apk dist/PocketLink-Android-v1.4.1.apk
+          bash android/sign-apk.sh preview input/preview/app-preview-unsigned.apk dist/PocketLink-Android-v1.4.1-preview.apk
       - uses: actions/upload-artifact@v4
         with:
           name: PocketLink-Android-APK
-          path: dist/PocketLink-Android-v1.4.0.apk
+          path: dist/PocketLink-Android-v1.4.1.apk
           if-no-files-found: error
           retention-days: 30
           overwrite: true
       - uses: actions/upload-artifact@v4
         with:
           name: PocketLink-Android-Preview-APK
-          path: dist/PocketLink-Android-v1.4.0-preview.apk
+          path: dist/PocketLink-Android-v1.4.1-preview.apk
           if-no-files-found: error
           retention-days: 30
           overwrite: true
