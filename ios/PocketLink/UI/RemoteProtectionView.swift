@@ -8,6 +8,7 @@ struct RemoteProtectionView: View {
     @ObservedObject var controller: WebRtcController
     let end: () -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.appEnglish) private var isEn
     @State private var showPicture = false
     @State private var showDiagnostics = false
     @State private var requesting: Task<Void, Never>?
@@ -57,10 +58,10 @@ struct RemoteProtectionView: View {
                                     )
                                 )
                                 .shadow(color: DashboardInk.green.opacity(0.32), radius: 16, y: 6)
-                            Text("正在安全解锁 \(controller.device.name)…")
+                            Text(L("正在安全解锁 \(controller.device.name)…", "Unlocking \(controller.device.name)…", en: isEn))
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(.white)
-                            Text("已隐藏锁屏输入过程，进入桌面后自动显示画面")
+                            Text(L("已隐藏锁屏输入过程，进入桌面后自动显示画面", "Keypad hidden for privacy; screen resumes once unlocked", en: isEn))
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.70))
                                 .multilineTextAlignment(.center)
@@ -103,7 +104,7 @@ struct RemoteProtectionView: View {
                 if controller.autoUnlock.inProgress {
                     HStack(spacing: 7) {
                         ProgressView().tint(.white).controlSize(.small)
-                        Text("正在解锁手机…")
+                        Text(L("正在解锁手机…", "Unlocking…", en: isEn))
                             .font(.footnote.weight(.medium))
                     }
                     .foregroundStyle(.white)
@@ -221,7 +222,7 @@ struct RemoteProtectionView: View {
                         Image(systemName: "faceid")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(DashboardInk.green)
-                        Text("使用\(ControlAccess.name)解锁手机")
+                        Text(L("使用\(ControlAccess.localizedName(en: isEn))解锁手机", "Unlock with \(ControlAccess.localizedName(en: isEn))", en: isEn))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                     }
@@ -295,8 +296,9 @@ struct RemoteProtectionView: View {
                         .font(.system(size: 32))
                         .foregroundStyle(.orange)
                         .accessibilityHidden(true)
-                    Text("远程输入已暂停").font(.title3.bold())
-                    Text("画面可能受保护或屏幕已熄灭。请在安卓手机上核对并完成敏感操作。")
+                    Text(L("远程输入已暂停", "Remote Input Paused", en: isEn)).font(.title3.bold())
+                    Text(L("画面可能受保护或屏幕已熄灭。请在安卓手机上核对并完成敏感操作。",
+                           "The screen may be protected or turned off. Verify directly on Android for sensitive actions.", en: isEn))
                         .font(.subheadline).foregroundStyle(.secondary)
                     if controller.reference != nil {
                         Button("查看黑屏前画面 · 只读") { showPicture = true }

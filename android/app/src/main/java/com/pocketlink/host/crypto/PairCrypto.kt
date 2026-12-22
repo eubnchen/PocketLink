@@ -232,4 +232,12 @@ class HostConfigStore(context: Context) {
     fun setNotificationSyncEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("notif_sync_enabled", enabled).apply()
     }
+    fun getThemeMode(): String = prefs.getString("theme_mode", "system") ?: "system"
+    fun setThemeMode(mode: String) {
+        prefs.edit().putString("theme_mode", mode).apply()
+    }
+    fun getLanguageMode(): String = prefs.getString("language_mode", "system") ?: "system"
+    fun setLanguageMode(mode: String) {
+        prefs.edit().putString("language_mode", mode).apply()
+    }
 }

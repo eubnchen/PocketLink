@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,16 +27,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -53,21 +50,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -76,6 +75,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,18 +91,22 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// Adaptive Liquid Glass tokens harmonized with the iOS 27 visual system.
-private val Ink: Color @Composable get() = MaterialTheme.colorScheme.onSurface
-private val Pencil: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-private val Leaf = Color(0xFF1CD48C)
-private val CyanGlass = Color(0xFF2CB5FF)
-private val Coral = Color(0xFFFF4D62)
-private val Amber = Color(0xFFFFA537)
-private val Mist: Color @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+private val Leaf = Color(0xFF28E098)
+private val CyanGlass = Color(0xFF42C4FF)
+private val Coral = Color(0xFFFF5264)
+private val Amber = Color(0xFFFFAF38)
 private val Mono = FontFamily.Monospace
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
-private val dayFormat = DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)
 private val stampFormat = DateTimeFormatter.ofPattern("MM/dd HH:mm")
+
+private enum class OpticalCardTone {
+    HERO,
+    BATTERY_HIGH,
+    BATTERY_MID,
+    BATTERY_LOW,
+    BATTERY_SLATE,
+    COBALT
+}
 
 @Composable
 internal fun HostDashboardScreen(
@@ -119,11 +123,16 @@ internal fun HostDashboardScreen(
     onToggleNotifSync: (Boolean) -> Unit,
     onResetPairing: () -> Unit
 ) {
+    val isEn = LocalAppEnglish.current
+    val night = LocalIsDarkTheme.current
     val snapshot by HostDashboard.state.collectAsStateWithLifecycle()
     var showClock by rememberSaveable { mutableStateOf(false) }
     var showDetails by rememberSaveable { mutableStateOf(false) }
     var showQrSheet by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
+    var selectedDay by rememberSaveable { mutableIntStateOf((ZonedDateTime.now().dayOfWeek.value - 1).coerceIn(0, 6)) }
+    var periodIndex by rememberSaveable { mutableIntStateOf(0) }
+
     LaunchedEffect(serviceState.streamingActive) {
         while (true) {
             now = ZonedDateTime.now()
@@ -136,81 +145,214 @@ internal fun HostDashboardScreen(
             Modifier.fillMaxSize().padding(insets),
             contentAlignment = Alignment.TopCenter
         ) {
-            val stacked = maxWidth < 330.dp || LocalDensity.current.fontScale > 1.24f
-            val inset = if (maxWidth < 380.dp) 14.dp else 19.dp
+            val stacked = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.24f
+            val inset = if (maxWidth < 380.dp) 16.dp else 20.dp
             Column(
-                modifier = Modifier.widthIn(max = 620.dp).fillMaxSize()
-                    .verticalScroll(rememberScrollState()).padding(horizontal = inset)
-                    .padding(top = 12.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = inset)
+                    .padding(top = 12.dp, bottom = 30.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Header: PocketLink + Host pill + QR & Settings actions
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        "PocketLink", fontSize = 28.sp, fontWeight = FontWeight.Black,
-                        letterSpacing = (-1.2).sp, color = MaterialTheme.colorScheme.onBackground
+                        text = "PocketLink",
+                        fontSize = 27.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.8).sp,
+                        color = MaterialTheme.colorScheme.onBackground
                     )
-                    Spacer(Modifier.width(10.dp))
                     Text(
-                        "被控端", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
+                        text = tr("被控端", "Host"),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.85f))
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = if (night) 0.22f else 0.90f),
+                                CircleShape
+                            )
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
                     )
-                    FilledTonalIconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.size(46.dp).border(
-                            1.dp,
-                            Color.White.copy(alpha = if (isSystemInDarkTheme()) 0.24f else 0.85f),
-                            CircleShape
-                        ),
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        )
+                    Spacer(Modifier.weight(1f))
+                    HeaderGlassPillButton(
+                        night = night,
+                        label = tr("配对码", "Pair QR"),
+                        icon = Icons.Default.QrCode2,
+                        onClick = { showQrSheet = true }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.86f))
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = if (night) 0.24f else 0.92f),
+                                CircleShape
+                            )
+                            .clickable(role = Role.Button, onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Tune, contentDescription = "设置")
+                        Icon(
+                            Icons.Default.Tune,
+                            contentDescription = tr("设置", "Settings"),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
                 }
-                Plate(Modifier.fillMaxWidth()) {
-                    if (stacked) {
-                        ClockFace(snapshot, now, { showClock = true }, Modifier.fillMaxWidth().height(186.dp))
-                        Usage(snapshot, now.dayOfWeek.value, Modifier.fillMaxWidth().padding(top = 10.dp))
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+
+                // Optical Frosted Hero Card (matching iOS Scheme 2, 34.dp rounded rectangle)
+                OpticalHeroCard(
+                    identity = identity,
+                    snapshot = snapshot,
+                    serviceState = serviceState,
+                    now = now,
+                    selectedDay = selectedDay,
+                    periodIndex = periodIndex,
+                    isEn = isEn,
+                    onSelectDay = { selectedDay = it },
+                    onStepPeriod = { delta -> periodIndex = (periodIndex + delta + 4) % 4 },
+                    onShowQr = { showQrSheet = true },
+                    onToggleService = onToggleService
+                )
+
+                // Row 1: Dynamic Battery Optical Card + Cobalt Notification Optical Card (34.dp squircles)
+                WidgetPair(
+                    stacked = stacked,
+                    left = { modifier ->
+                        OpticalBatteryCard(
+                            modifier = modifier,
+                            snapshot = snapshot,
+                            isEn = isEn,
+                            onClick = { showClock = true }
+                        )
+                    },
+                    right = { modifier ->
+                        OpticalNotificationCard(
+                            modifier = modifier,
+                            snapshot = snapshot,
+                            enabled = notifSyncEnabled,
+                            permission = checklist.notificationListenerEnabled,
+                            isEn = isEn,
+                            onToggle = onToggleNotifSync,
+                            onDetails = { showDetails = true }
+                        )
+                    }
+                )
+
+                // Row 2: Standby Control + Permissions & Keep-Alive (matching 34.dp optical glass)
+                WidgetPair(
+                    stacked = stacked,
+                    left = { modifier ->
+                        StandbyOpticalCard(
+                            modifier = modifier,
+                            state = serviceState,
+                            ready = activationReady,
+                            now = now,
+                            isEn = isEn,
+                            onToggle = onToggleService
+                        )
+                    },
+                    right = { modifier ->
+                        PermissionsOpticalCard(
+                            modifier = modifier,
+                            checklist = checklist,
+                            ready = activationReady,
+                            backendName = activeBackendName,
+                            isEn = isEn,
+                            onClick = onOpenWizard
+                        )
+                    }
+                )
+
+                // Subtle Battery Care Footer
+                OpticalSurface(
+                    modifier = Modifier.fillMaxWidth(),
+                    tone = OpticalCardTone.HERO,
+                    radius = 26.dp,
+                    padding = 15.dp
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                            contentAlignment = Alignment.Center
                         ) {
-                            ClockFace(snapshot, now, { showClock = true }, Modifier.weight(.46f).fillMaxHeight())
-                            Usage(snapshot, now.dayOfWeek.value, Modifier.weight(.54f))
+                            Text("80%", fontFamily = Mono, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                tr("长期插电放在桌面？", "Always plugged in on your desk?"),
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                tr("建议在手机「电池保护」中开启 80% 充电上限以延长电池寿命",
+                                    "Enable an 80% charge limit in Android Battery Protection to preserve battery health."),
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
                         }
                     }
                 }
-                WidgetPair(stacked, left = { modifier ->
-                    Standby(modifier, serviceState, activationReady, now, onToggleService)
-                }, right = { modifier ->
-                    PairDevice(modifier, identity.deviceName, serviceState) { showQrSheet = true }
-                })
-                WidgetPair(stacked, left = { modifier ->
-                    Permissions(modifier, checklist, activationReady, activeBackendName, onOpenWizard)
-                }, right = { modifier ->
-                    NotificationOverview(
-                        modifier, snapshot, notifSyncEnabled, checklist.notificationListenerEnabled,
-                        onToggleNotifSync, onDetails = { showDetails = true }
-                    )
-                })
-                BatteryFooter(snapshot.battery)
             }
         }
     }
+
     if (showQrSheet) {
         PairingQrBottomSheet(identity, serviceState, activationReady, { showQrSheet = false }, onResetPairing)
     }
-    if (showClock) ClockSheet(snapshot) { showClock = false }
+    if (showClock) {
+        ClockSheet(snapshot) { showClock = false }
+    }
     if (showDetails) {
         NotificationSheet(snapshot, notifSyncEnabled, checklist.notificationListenerEnabled, onGrantListener) {
             showDetails = false
         }
+    }
+}
+
+@Composable
+private fun HeaderGlassPillButton(
+    night: Boolean,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .height(40.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.86f))
+            .border(1.dp, Color.White.copy(alpha = if (night) 0.24f else 0.92f), CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -224,7 +366,10 @@ private fun WidgetPair(
         left(Modifier.fillMaxWidth())
         right(Modifier.fillMaxWidth())
     } else {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             left(Modifier.weight(1f).fillMaxHeight())
             right(Modifier.weight(1f).fillMaxHeight())
         }
@@ -232,49 +377,127 @@ private fun WidgetPair(
 }
 
 @Composable
-private fun Plate(
+private fun OpticalSurface(
     modifier: Modifier,
+    tone: OpticalCardTone,
+    radius: Dp = 34.dp,
+    padding: Dp = 18.dp,
     onClick: (() -> Unit)? = null,
-    label: String? = null,
-    padding: Int = 12,
+    clickLabel: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val night = isSystemInDarkTheme()
-    val shape = RoundedCornerShape(28.dp)
-    val glassFill = if (night) {
-        Brush.linearGradient(
-            colors = listOf(Color(0xD81B273F), Color(0xBC101828)),
-            start = Offset.Zero,
-            end = Offset(480f, 520f)
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(Color(0xEBFFFFFF), Color(0xC9F1F6FE)),
-            start = Offset.Zero,
-            end = Offset(480f, 520f)
-        )
-    }
+    val shape = RoundedCornerShape(radius)
     val rimBrush = Brush.linearGradient(
-        colors = if (night) {
-            listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.20f))
-        } else {
-            listOf(Color.White.copy(alpha = 0.96f), Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.78f))
-        }
+        colors = listOf(
+            Color.White.copy(alpha = 0.62f),
+            Color.White.copy(alpha = 0.22f),
+            Color.White.copy(alpha = 0.42f)
+        )
     )
-    val contentInk = MaterialTheme.colorScheme.onSurface
     Box(
         modifier
-            .shadow(if (night) 16.dp else 10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.24f), spotColor = Color.Black.copy(alpha = 0.22f))
+            .shadow(
+                elevation = 16.dp,
+                shape = shape,
+                ambientColor = Color(0x40060C18),
+                spotColor = Color(0x40060C18)
+            )
             .clip(shape)
-            .background(glassFill)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val sheen = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent, Color.White.copy(alpha = 0.06f))
+                )
+                onDrawBehind {
+                    when (tone) {
+                        OpticalCardTone.HERO -> {
+                            drawRect(Color(0xD91A2230))
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0xA6324259), Color.Transparent),
+                                    center = Offset(w * 0.18f, h * 0.12f),
+                                    radius = maxOf(w, h) * 0.72f
+                                )
+                            )
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0x708C6EA0), Color.Transparent),
+                                    center = Offset(w * 0.88f, h * 0.52f),
+                                    radius = maxOf(w, h) * 0.68f
+                                )
+                            )
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0x6E4D9EB8), Color.Transparent),
+                                    center = Offset(w * 0.48f, h * 0.96f),
+                                    radius = maxOf(w, h) * 0.68f
+                                )
+                            )
+                        }
+                        OpticalCardTone.BATTERY_HIGH -> {
+                            drawRect(Color(0xDF143640))
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0xDE22E09A), Color(0x8E2AA89F), Color(0x6614323D)),
+                                    center = Offset(w * 0.50f, h * 0.06f),
+                                    radius = maxOf(w, h) * 0.95f
+                                )
+                            )
+                        }
+                        OpticalCardTone.BATTERY_MID -> {
+                            drawRect(Color(0xE04A2B18))
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0xEBFFB638), Color(0xB0E67A2C), Color(0x70522E1A)),
+                                    center = Offset(w * 0.50f, h * 0.08f),
+                                    radius = maxOf(w, h) * 0.95f
+                                )
+                            )
+                        }
+                        OpticalCardTone.BATTERY_LOW -> {
+                            drawRect(Color(0xE44A1624))
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0xF0FF5266), Color(0xC2D12E50), Color(0x784E1826)),
+                                    center = Offset(w * 0.50f, h * 0.10f),
+                                    radius = maxOf(w, h) * 0.95f
+                                )
+                            )
+                        }
+                        OpticalCardTone.BATTERY_SLATE -> {
+                            drawRect(Color(0xDB263040))
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0xA65C708C), Color(0x702A3446)),
+                                    center = Offset(w * 0.50f, h * 0.12f),
+                                    radius = maxOf(w, h) * 0.92f
+                                )
+                            )
+                        }
+                        OpticalCardTone.COBALT -> {
+                            drawRect(Color(0xDF283354))
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0xDE4D63A3), Color(0xA07080B8), Color(0x7490A4D0)),
+                                    center = Offset(w * 0.50f, h * 0.08f),
+                                    radius = maxOf(w, h) * 0.98f
+                                )
+                            )
+                        }
+                    }
+                    drawRect(sheen)
+                }
+            }
             .border(1.dp, rimBrush, shape)
-            .then(if (onClick == null) Modifier else Modifier.clickable(
-                role = Role.Button, onClickLabel = label, onClick = onClick
-            ))
+            .then(
+                if (onClick == null) Modifier
+                else Modifier.clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick)
+            )
     ) {
-        CompositionLocalProvider(LocalContentColor provides contentInk) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(padding.dp),
+                modifier = Modifier.fillMaxWidth().padding(padding),
                 content = content
             )
         }
@@ -282,144 +505,500 @@ private fun Plate(
 }
 
 @Composable
-private fun ClockFace(
-    data: DashboardSnapshot, now: ZonedDateTime, onClick: () -> Unit, modifier: Modifier
+private fun OpticalHeroCard(
+    identity: HostIdentity,
+    snapshot: DashboardSnapshot,
+    serviceState: HostServiceState,
+    now: ZonedDateTime,
+    selectedDay: Int,
+    periodIndex: Int,
+    isEn: Boolean,
+    onSelectDay: (Int) -> Unit,
+    onStepPeriod: (Int) -> Unit,
+    onShowQr: () -> Unit,
+    onToggleService: () -> Unit
 ) {
-    val image = data.clockImage?.takeIf { data.captureEnabled }
-    Box(
-        modifier.clip(RoundedCornerShape(17.dp)).background(Color(0xFF171E20))
-            .clickable(role = Role.Button, onClickLabel = "锁屏时钟设置", onClick = onClick)
+    val weekSec = if (snapshot.weekSec.size == 7) snapshot.weekSec else List(7) { 0L }
+    val safeDay = selectedDay.coerceIn(0, 6)
+    val days = if (isEn) listOf("M", "T", "W", "T", "F", "S", "S") else listOf("一", "二", "三", "四", "五", "六", "日")
+    val dayShortNames = if (isEn) listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        else listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+    val periods = if (isEn) listOf("Today", "Week", "Month", "Total") else listOf("今日", "本周", "本月", "累计")
+    val safePeriod = periodIndex.coerceIn(0, 3)
+    val periodSec = snapshot.durationSec.getOrNull(safePeriod) ?: 0L
+    val daySec = weekSec[safeDay]
+
+    val statusDot = when {
+        serviceState.streamingActive -> Coral
+        serviceState.signalingConnected -> Leaf
+        serviceState.serviceRunning -> Amber
+        else -> Color.White.copy(alpha = 0.45f)
+    }
+    val statusText = when {
+        serviceState.streamingActive -> tr("远控中", "Live")
+        serviceState.signalingConnected -> tr("在线", "Online")
+        serviceState.serviceRunning -> tr("连接中", "Connecting")
+        else -> tr("离线", "Offline")
+    }
+
+    OpticalSurface(
+        modifier = Modifier.fillMaxWidth(),
+        tone = OpticalCardTone.HERO,
+        radius = 34.dp,
+        padding = 20.dp
     ) {
-        if (image == null) {
-            MistClockArt(Modifier.matchParentSize())
-            Column(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+        // Top row: Device Name + Live Status + Clock + Quick Actions
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
-                    now.format(clockFormat), fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
-                    lineHeight = 32.sp, fontFamily = Mono, letterSpacing = (-1).sp, color = Color.White
+                    text = identity.deviceName,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Text(now.format(dayFormat), fontSize = 11.sp, color = Color(0xDEFFFFFF), lineHeight = 17.sp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(statusDot)
+                    )
+                    Text(
+                        text = statusText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (serviceState.signalingConnected || serviceState.streamingActive) {
+                            Color(0xFF8FFAD0)
+                        } else {
+                            Color.White.copy(alpha = 0.72f)
+                        }
+                    )
+                    Text(
+                        text = "· ${now.format(clockFormat)}",
+                        fontSize = 11.5.sp,
+                        fontFamily = Mono,
+                        color = Color.White.copy(alpha = 0.65f)
+                    )
+                }
             }
-        } else {
-            // A blurred continuation fills unused space without clipping the time or date.
-            val bitmap = remember(image) { image.asImageBitmap() }
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                Image(
-                    bitmap = bitmap, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize().blur(18.dp), alpha = .5f
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.11f))
+                        .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                        .clickable(role = Role.Button, onClick = onShowQr),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.QrCode2, contentDescription = tr("配对二维码", "Pairing QR"), tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (serviceState.serviceRunning) Leaf.copy(alpha = 0.24f)
+                            else Color.White.copy(alpha = 0.12f)
+                        )
+                        .border(
+                            1.1.dp,
+                            if (serviceState.serviceRunning) Leaf.copy(alpha = 0.78f)
+                            else Color.White.copy(alpha = 0.45f),
+                            CircleShape
+                        )
+                        .clickable(role = Role.Button, onClick = onToggleService),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.PowerSettingsNew,
+                        contentDescription = tr("开关待机", "Toggle Standby"),
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
-            Image(
-                bitmap = bitmap, contentDescription = "被控端锁屏日期和时间截图",
-                contentScale = ContentScale.Fit, modifier = Modifier.matchParentSize().padding(bottom = 25.dp)
-            )
-            Text(
-                "截图 · " + stamp(data.capturedAtMs),
-                color = Color.White, fontSize = 10.sp, fontFamily = Mono,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)
-                    .background(Color(0x8F141A1D), CircleShape).padding(horizontal = 6.dp)
-            )
         }
-        if (image == null) {
-            Row(
-                Modifier.padding(8.dp).clip(CircleShape).background(Color(0xB2202627))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+
+        Spacer(Modifier.height(12.dp))
+
+        // Interactive Smooth Glowing Bezier Curve (Mon–Sun)
+        OpticalUsageBezierCurve(
+            weekSec = weekSec,
+            selectedDay = safeDay,
+            modifier = Modifier.fillMaxWidth().height(76.dp)
+        )
+
+        Spacer(Modifier.height(10.dp))
+
+        // 7 Circular Mon–Sun Selector Pills
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            days.forEachIndexed { idx, label ->
+                val active = idx == safeDay
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(if (active) Color.White else Color.White.copy(alpha = 0.05f))
+                        .border(
+                            1.dp,
+                            if (active) Color.White else Color.White.copy(alpha = 0.28f),
+                            CircleShape
+                        )
+                        .clickable(role = Role.Button) { onSelectDay(idx) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) Color(0xFF101622) else Color.White.copy(alpha = 0.76f)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Bottom Period Switcher (< 累计 56 分钟 · 周三 12 分钟 >)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { onStepPeriod(-1) },
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Lock, null, tint = Color.White, modifier = Modifier.size(12.dp))
-                Text(
-                    if (data.captureEnabled) "等待锁屏" else "锁屏时钟",
-                    fontSize = 10.sp, lineHeight = 13.sp, color = Color.White
-                )
+                Icon(Icons.Default.ChevronLeft, contentDescription = null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(17.dp))
+            }
+            Text(
+                text = "${periods[safePeriod]} ${formatLocalizedDuration(periodSec, isEn)} · ${dayShortNames[safeDay]} ${formatLocalizedDuration(daySec, isEn)}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.90f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { onStepPeriod(1) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(17.dp))
             }
         }
     }
 }
 
-private fun stamp(epochMs: Long): String = if (epochMs > 0) {
-    Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(stampFormat)
-} else "时间未知"
+@Composable
+private fun OpticalUsageBezierCurve(
+    weekSec: List<Long>,
+    selectedDay: Int,
+    modifier: Modifier
+) {
+    Canvas(modifier) {
+        val w = size.width.coerceAtLeast(1f)
+        val h = size.height.coerceAtLeast(1f)
+        val insetX = 16.dp.toPx()
+        val topPad = 14.dp.toPx()
+        val bottomY = h - 10.dp.toPx()
+        val peak = (weekSec.maxOrNull() ?: 0L).coerceAtLeast(60L).toFloat()
+        val hasAny = weekSec.any { it > 0L }
 
-private fun duration(seconds: Long): String {
-    val safe = seconds.coerceAtLeast(0L)
-    return String.format(Locale.ROOT, "%02d:%02d:%02d", safe / 3600, safe / 60 % 60, safe % 60)
+        val dashGuide = PathEffect.dashPathEffect(floatArrayOf(5f, 8f), 0f)
+        listOf(bottomY, topPad + (bottomY - topPad) * 0.48f).forEachIndexed { idx, y ->
+            drawLine(
+                color = Color.White.copy(alpha = if (idx == 0) 0.22f else 0.11f),
+                start = Offset(4.dp.toPx(), y),
+                end = Offset(w - 4.dp.toPx(), y),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = dashGuide
+            )
+        }
+
+        val pts = List(7) { i ->
+            val x = insetX + (i / 6f) * (w - insetX * 2f).coerceAtLeast(1f)
+            val v = (weekSec.getOrNull(i) ?: 0L).coerceAtLeast(0L).toFloat()
+            val norm = if (hasAny) (v / peak) else 0.14f
+            val y = bottomY - norm * (bottomY - topPad)
+            Offset(x, y)
+        }
+
+        val curve = Path().apply {
+            moveTo(pts[0].x, pts[0].y)
+            for (i in 0 until 6) {
+                val p0 = pts[i]
+                val p1 = pts[i + 1]
+                val midX = (p0.x + p1.x) * 0.5f
+                cubicTo(midX, p0.y, midX, p1.y, p1.x, p1.y)
+            }
+        }
+
+        drawPath(
+            path = curve,
+            color = Color.White.copy(alpha = 0.24f),
+            style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawPath(
+            path = curve,
+            color = Color.White.copy(alpha = 0.92f),
+            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        val focus = pts[selectedDay.coerceIn(0, 6)]
+        drawLine(
+            color = Color.White.copy(alpha = 0.62f),
+            start = Offset(focus.x, focus.y + 4.dp.toPx()),
+            end = Offset(focus.x, bottomY),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+        )
+        drawCircle(color = Color.White.copy(alpha = 0.18f), radius = 11.dp.toPx(), center = focus)
+        drawCircle(
+            color = Color.White.copy(alpha = 0.66f),
+            radius = 11.dp.toPx(),
+            center = focus,
+            style = Stroke(width = 1.dp.toPx())
+        )
+        drawCircle(color = Color.White, radius = 3.2.dp.toPx(), center = focus)
+    }
 }
 
 @Composable
-private fun Usage(data: DashboardSnapshot, day: Int, modifier: Modifier) {
-    var period by rememberSaveable { mutableIntStateOf(0) }
-    val periods = listOf("今日", "本周", "本月", "累计")
-    val seconds = data.durationSec.getOrNull(period) ?: 0L
-    val days = data.weekSec
-    val peak = (days.maxOrNull() ?: 0L).coerceAtLeast(1L)
-    Column(
-        modifier.clip(RoundedCornerShape(14.dp))
-            .clickable(role = Role.Button, onClickLabel = "切换控制时长") { period = (period + 1) % 4 }
-            .padding(top = 5.dp, bottom = 3.dp, end = 3.dp, start = 1.dp)
+private fun OpticalBatteryCard(
+    modifier: Modifier,
+    snapshot: DashboardSnapshot,
+    isEn: Boolean,
+    onClick: () -> Unit
+) {
+    val percent = snapshot.battery?.coerceIn(0, 100)
+    val tone = when {
+        percent == null -> OpticalCardTone.BATTERY_SLATE
+        percent <= 25 -> OpticalCardTone.BATTERY_LOW
+        percent <= 65 -> OpticalCardTone.BATTERY_MID
+        else -> OpticalCardTone.BATTERY_HIGH
+    }
+    val statusTag = when {
+        percent == null -> tr("检测中", "Reading")
+        percent <= 25 -> tr("电量不足", "Low")
+        percent <= 65 -> tr("半格电量", "Medium")
+        else -> tr("电量充足", "Healthy")
+    }
+
+    OpticalSurface(
+        modifier = modifier.heightIn(min = 176.dp),
+        tone = tone,
+        radius = 34.dp,
+        padding = 16.dp,
+        onClick = onClick,
+        clickLabel = tr("锁屏时钟设置", "Lock clock settings")
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "${periods[period]}控制时长", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                lineHeight = 16.sp, color = Pencil, modifier = Modifier.weight(1f)
-            )
-            Icon(Icons.Default.SwapHoriz, null, tint = Pencil, modifier = Modifier.size(17.dp))
-        }
-        Text(
-            duration(seconds),
-            fontSize = if (seconds >= 360_000L) 19.sp else 23.sp,
-            lineHeight = 32.sp, fontWeight = FontWeight.Bold, fontFamily = Mono,
-            letterSpacing = (-.8).sp, color = Ink
-        )
         Row(
-            Modifier.fillMaxWidth().padding(top = 3.dp, bottom = 9.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            periods.forEachIndexed { index, label ->
-                val active = period == index
+            Text(tr("设备电量", "Battery"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.86f))
+            Text(
+                text = statusTag,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(vertical = 8.dp)) {
+            Text(
+                text = percent?.toString() ?: "—",
+                fontSize = 36.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = Mono,
+                letterSpacing = (-1).sp,
+                color = Color.White
+            )
+            if (percent != null) {
                 Text(
-                    label, fontSize = 10.sp, lineHeight = 17.sp,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    color = if (active) Color(0xFF06291B) else Pencil,
-                    modifier = Modifier.weight(1f).clip(CircleShape)
-                        .background(if (active) Leaf.copy(alpha = 0.85f) else Mist)
-                        .clickable(role = Role.Button) { period = index }
-                        .padding(vertical = 2.dp)
+                    text = "%",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = Mono,
+                    color = Color.White.copy(alpha = 0.84f),
+                    modifier = Modifier.padding(start = 2.dp, bottom = 5.dp)
                 )
             }
         }
-        Text("本周分布", color = Pencil, fontSize = 10.sp, lineHeight = 14.sp)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            "一二三四五六日".forEachIndexed { index, label ->
-                val value = days.getOrNull(index) ?: 0L
-                Column(
-                    Modifier.weight(1f).semantics(mergeDescendants = true) {
-                        contentDescription = "周$label 控制时长 ${duration(value)}"
-                    },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Canvas(
-                        Modifier.fillMaxWidth().padding(top = 4.dp).height(32.dp)
-                            .clip(CircleShape).background(Mist)
+
+        Spacer(Modifier.weight(1f))
+
+        // Luminous white progress bar
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.22f))
+        ) {
+            val fraction = (percent ?: 0) / 100f
+            if (fraction > 0f) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction.coerceIn(0.08f, 1f))
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.94f))
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (snapshot.captureEnabled) Color.White else Color.White.copy(alpha = 0.45f))
+            )
+            Text(
+                text = if (snapshot.captureEnabled) tr("锁屏时钟已开启", "Lock clock on") else tr("锁屏时钟已关闭", "Lock clock off"),
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.80f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun OpticalNotificationCard(
+    modifier: Modifier,
+    snapshot: DashboardSnapshot,
+    enabled: Boolean,
+    permission: Boolean,
+    isEn: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onDetails: () -> Unit
+) {
+    val authorized = enabled && permission && snapshot.notificationAccess
+    val total = if (authorized) snapshot.notifications.sumOf { it.second } else 0
+    val dotColors = listOf(Color(0xFF47E6A6), Color(0xFF57C7FA), Color(0xFFFAC247))
+
+    OpticalSurface(
+        modifier = modifier.heightIn(min = 176.dp),
+        tone = OpticalCardTone.COBALT,
+        radius = 34.dp,
+        padding = 16.dp,
+        onClick = onDetails,
+        clickLabel = tr("查看各应用活动通知", "View active app notifications")
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(tr("安卓通知", "Alerts"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.86f))
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = Leaf,
+                    uncheckedThumbColor = Color.White.copy(alpha = 0.9f),
+                    uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
+                    uncheckedBorderColor = Color.Transparent
+                ),
+                modifier = Modifier
+                    .scale(0.80f)
+                    .semantics { contentDescription = if (isEn) "Notification Sync" else "轻量通知同步" }
+            )
+        }
+
+        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)) {
+            Text(
+                text = if (authorized) "$total" else "—",
+                fontSize = 31.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = Mono,
+                color = Color.White
+            )
+            if (authorized) {
+                Text(
+                    text = if (isEn) (if (total == 1) " item" else " items") else " 条",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.82f),
+                    modifier = Modifier.padding(bottom = 5.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.Black.copy(alpha = 0.22f))
+                .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (authorized && snapshot.notifications.isNotEmpty()) {
+                snapshot.notifications.take(3).forEachIndexed { idx, (name, count) ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val bar = if (day == index + 1) CyanGlass else Leaf
-                        val filled = if (value > 0L) (size.height * value.toFloat() / peak).coerceAtLeast(3.dp.toPx()) else 0f
-                        if (filled > 0f) {
-                            drawRoundRect(
-                                Brush.verticalGradient(listOf(bar, bar.copy(alpha = 0.65f))),
-                                Offset(0f, size.height - filled),
-                                Size(size.width, filled),
-                                CornerRadius(size.width / 2f)
-                            )
-                        }
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColors[idx % dotColors.size]))
+                        Text(
+                            name,
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text("$count", fontSize = 11.sp, fontFamily = Mono, fontWeight = FontWeight.Bold, color = Color.White)
                     }
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.Notifications, contentDescription = null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(13.dp))
                     Text(
-                        label.toString(), fontSize = 10.sp, lineHeight = 16.sp,
-                        fontWeight = if (day == index + 1) FontWeight.Bold else FontWeight.Normal,
-                        color = if (day == index + 1) CyanGlass else Pencil
+                        text = when {
+                            !enabled -> tr("可选开关 · 已关闭", "Optional · Off")
+                            !permission -> tr("需授予通知权限", "Grant access")
+                            !snapshot.notificationAccess -> tr("等待同步通知", "Syncing…")
+                            else -> tr("暂无活动通知", "No active alerts")
+                        },
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 2
                     )
                 }
             }
@@ -428,31 +1007,13 @@ private fun Usage(data: DashboardSnapshot, day: Int, modifier: Modifier) {
 }
 
 @Composable
-private fun InfoText(text: String, modifier: Modifier = Modifier) {
-    Text(text, fontSize = 12.sp, lineHeight = 17.sp, color = Pencil, modifier = modifier)
-}
-
-@Composable
-private fun WidgetHeading(title: String, icon: ImageVector, dot: Color? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (dot != null) Signal(dot)
-        Text(
-            title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink, lineHeight = 17.sp,
-            modifier = Modifier.weight(1f)
-        )
-        Icon(icon, null, tint = Pencil, modifier = Modifier.size(16.dp))
-    }
-}
-
-@Composable
-private fun Signal(tint: Color) {
-    Box(Modifier.size(12.dp).background(tint.copy(alpha = .16f), CircleShape).padding(2.dp)
-        .background(tint, CircleShape))
-}
-
-@Composable
-private fun Standby(
-    modifier: Modifier, state: HostServiceState, ready: Boolean, now: ZonedDateTime, onToggle: () -> Unit
+private fun StandbyOpticalCard(
+    modifier: Modifier,
+    state: HostServiceState,
+    ready: Boolean,
+    now: ZonedDateTime,
+    isEn: Boolean,
+    onToggle: () -> Unit
 ) {
     val live = state.streamingActive
     val running = state.serviceRunning
@@ -460,259 +1021,197 @@ private fun Standby(
     val uptime = if (state.streamingStartedAtMs > 0L) {
         (now.toInstant().toEpochMilli() - state.streamingStartedAtMs) / 1_000L
     } else 0L
-    val status = when {
-        live -> "Live · ${duration(uptime)}"
-        state.videoStage != null -> "iPhone · 连接状态"
-        online -> "已在线 · 低功耗待机"
+
+    val statusText = when {
+        live -> "Live · ${formatLocalizedDuration(uptime, isEn)}"
+        state.videoStage != null -> tr("iPhone · 连接中", "iPhone · Connecting")
+        online -> tr("已在线 · 低功耗待机", "Online · Low Power")
         running -> state.signalingStatus
-        else -> "待机未开启"
+        else -> tr("待机未开启", "Standby Off")
     }
     val title = when {
-        live -> "正在向 iPhone 传送画面"
+        live -> tr("正在传送画面", "Streaming to iPhone")
         state.videoStage != null -> state.videoStage.label
-        online && !ready -> "已在线，待激活"
-        online -> "已就绪，等待连接"
-        running -> "正在连接信令服务"
-        else -> "一键开启远程待命"
+        online && !ready -> tr("已在线，待激活", "Online, Needs Setup")
+        online -> tr("已就绪，等待连接", "Ready for Control")
+        running -> tr("正在连接信令", "Connecting…")
+        else -> tr("一键开启待命", "Start Standby")
     }
-    val tint = when {
+    val dotTint = when {
         live -> Coral
         online -> Leaf
         running -> Amber
-        else -> Color(0xFFA0A4A4)
+        else -> Color.White.copy(alpha = 0.45f)
     }
 
-    Plate(modifier, padding = 14) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Signal(tint)
+    OpticalSurface(
+        modifier = modifier.heightIn(min = 166.dp),
+        tone = OpticalCardTone.HERO,
+        radius = 34.dp,
+        padding = 16.dp
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dotTint))
             Text(
-                status, color = Pencil, fontSize = 11.sp, lineHeight = 16.sp,
-                fontFamily = if (live) Mono else FontFamily.Default
+                statusText,
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.76f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.height(12.dp))
-        Text(title, fontWeight = FontWeight.Bold, color = Ink, fontSize = 17.sp, lineHeight = 23.sp)
+        Spacer(Modifier.height(10.dp))
+        Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, lineHeight = 21.sp)
         if (live) {
             val s = state.liveStats
-            InfoText(
-                if (s.width > 0) "${s.width}×${s.height} · ${s.fps} fps · ${s.kbps} kbps" else "端到端加密画面传输中",
-                Modifier.padding(top = 5.dp)
+            Text(
+                if (s.width > 0) "${s.width}×${s.height} · ${s.fps}fps" else tr("端到端加密传输中", "Encrypted stream active"),
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.70f),
+                modifier = Modifier.padding(top = 4.dp)
             )
-        } else if (!ready) {
-            InfoText("点下方「免弹窗权限与保活」，任选一种方式激活", Modifier.padding(top = 5.dp))
         }
-        Spacer(Modifier.height(12.dp))
         Spacer(Modifier.weight(1f))
-        val colors = when {
+        Spacer(Modifier.height(10.dp))
+        val btnColors = when {
             live -> listOf(Color(0xFFFF6476), Color(0xFFCC2038))
-            running -> listOf(Color(0xFF394964), Color(0xFF1D283D))
-            else -> listOf(Color(0xFF8EFAD0), Color(0xFF1CD48C))
+            running -> listOf(Color(0x55FFFFFF), Color(0x28FFFFFF))
+            else -> listOf(Color(0xFF8EFAD0), Leaf)
         }
         Box(
-            Modifier.fillMaxWidth().shadow(6.dp, CircleShape).clip(CircleShape)
-                .background(Brush.verticalGradient(colors))
-                .border(1.dp, Color.White.copy(alpha = .52f), CircleShape)
-                .clickable(role = Role.Button, onClick = onToggle)
-                .heightIn(min = 46.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 42.dp)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(btnColors))
+                .border(1.dp, Color.White.copy(alpha = 0.46f), CircleShape)
+                .clickable(role = Role.Button, onClick = onToggle),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                when { state.videoStage != null -> "停止控制"; running -> "停止待机"; else -> "开启远控待机" },
-                color = if (running || live) Color.White else Color(0xFF06291A),
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp
+                text = when {
+                    state.videoStage != null -> tr("停止控制", "Stop")
+                    running -> tr("停止待机", "Stop Standby")
+                    else -> tr("开启待机", "Start Standby")
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (running || live) Color.White else Color(0xFF06291A)
             )
         }
     }
 }
 
 @Composable
-private fun PairDevice(modifier: Modifier, name: String, state: HostServiceState, onClick: () -> Unit) {
-    Plate(modifier, onClick, "查看配对二维码", 14) {
-        WidgetHeading(
-            "IPHONE 配对", Icons.Default.QrCode2,
-            when { state.streamingActive -> Coral; state.clientOnline -> Leaf; else -> null }
-        )
-        Spacer(Modifier.weight(1f))
-        PairedHandsets(Modifier.fillMaxWidth().padding(vertical = 12.dp).height(50.dp))
-        Spacer(Modifier.weight(1f))
-        Text(name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink, lineHeight = 21.sp)
-        InfoText(
-            when {
-                state.streamingActive -> "正在向 iPhone 传送画面"
-                state.videoStage != null -> state.videoStage.label
-                state.clientOnline -> "iPhone 已在线 · 点此查看二维码"
-                else -> "点此展示面对面扫码二维码"
-            },
-            Modifier.padding(top = 3.dp)
-        )
-    }
-}
-
-@Composable
-private fun Permissions(
-    modifier: Modifier, checklist: HyperOsChecklistState, ready: Boolean, name: String, onClick: () -> Unit
+private fun PermissionsOpticalCard(
+    modifier: Modifier,
+    checklist: HyperOsChecklistState,
+    ready: Boolean,
+    backendName: String,
+    isEn: Boolean,
+    onClick: () -> Unit
 ) {
-    Plate(modifier, onClick, "打开引导", 14) {
-        WidgetHeading("免弹窗权限与保活", Icons.Default.ChevronRight)
-        Spacer(Modifier.height(12.dp))
-        Spacer(Modifier.weight(1f))
-        EventRow(
-            if (ready) "$name 已就绪" else "需要完成初始权限引导",
-            if (ready) Leaf else Amber
-        )
-        Spacer(Modifier.height(7.dp))
-        EventRow(
-            if (checklist.batteryOptimizationIgnored) "已开启省电无限制 · 点此随时复查"
-            else "建议完成 4 步向导，确保息屏随时可唤醒",
-            if (checklist.batteryOptimizationIgnored) Leaf else Amber
-        )
-        Spacer(Modifier.weight(1f))
-    }
-}
-
-@Composable
-private fun EventRow(text: String, tint: Color) {
-    Row(
-        Modifier.fillMaxWidth().background(Mist, RoundedCornerShape(10.dp))
-            .padding(8.dp).height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    OpticalSurface(
+        modifier = modifier.heightIn(min = 166.dp),
+        tone = OpticalCardTone.HERO,
+        radius = 34.dp,
+        padding = 16.dp,
+        onClick = onClick,
+        clickLabel = tr("打开引导", "Open setup wizard")
     ) {
-        Spacer(Modifier.width(3.dp).fillMaxHeight().background(tint, CircleShape))
-        Text(text, fontSize = 12.sp, color = Ink, fontWeight = FontWeight.Medium, lineHeight = 17.sp)
-    }
-}
-
-@Composable
-private fun NotificationOverview(
-    modifier: Modifier, data: DashboardSnapshot, enabled: Boolean, permission: Boolean,
-    onToggle: (Boolean) -> Unit, onDetails: () -> Unit
-) {
-    val authorized = enabled && permission && data.notificationAccess
-    Plate(modifier, onDetails, "查看各应用活动通知", 14) {
-        WidgetHeading("轻量通知同步", Icons.Default.ChevronRight)
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                if (authorized) "${data.notifications.sumOf { it.second }} 条" else "—",
-                fontSize = 18.sp, fontFamily = Mono, fontWeight = FontWeight.Bold, color = Ink,
-                modifier = Modifier.weight(1f)
-            )
-            Switch(
-                checked = enabled, onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF25BC69),
-                    uncheckedThumbColor = Color(0xFFFDFDFD), uncheckedTrackColor = Color(0xFFBEC2C1),
-                    uncheckedBorderColor = Color.Transparent
-                ),
-                modifier = Modifier.semantics { contentDescription = "轻量通知同步" }
-            )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(tr("免弹窗权限", "Permissions"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.86f))
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(16.dp))
         }
-        if (authorized && data.notifications.isNotEmpty()) {
-            data.notifications.take(2).forEachIndexed { index, (name, count) ->
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Signal(if (index == 0) Coral else Amber)
-                    Text(
-                        name, color = Ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        lineHeight = 16.sp, modifier = Modifier.weight(1f)
-                    )
-                    Text("$count", color = Ink, fontFamily = Mono, fontSize = 12.sp, lineHeight = 16.sp)
-                }
-            }
-        } else if (authorized) {
-            InfoText("暂无活动通知")
-        } else {
-            Icon(
-                Icons.Default.Notifications, null, modifier = Modifier.size(25.dp),
-                tint = if (enabled) Amber else Color(0xFF878D8A)
-            )
-        }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
+        StatusPillLine(
+            text = if (ready) {
+                if (isEn) "$backendName Ready" else "$backendName 已就绪"
+            } else {
+                tr("需完成权限引导", "Setup required")
+            },
+            accent = if (ready) Leaf else Amber
+        )
+        Spacer(Modifier.height(8.dp))
+        StatusPillLine(
+            text = if (checklist.batteryOptimizationIgnored) {
+                tr("省电无限制已开", "Keep-alive active")
+            } else {
+                tr("建议开启后台保活", "Enable keep-alive")
+            },
+            accent = if (checklist.batteryOptimizationIgnored) Leaf else Amber
+        )
         Spacer(Modifier.weight(1f))
-        InfoText(
-            when {
-                !enabled -> "可选开关 · 关闭不影响远控"
-                !permission -> "需在系统授予通知使用权"
-                !data.notificationAccess -> "等待系统同步通知"
-                else -> "已开启 · 连接时同步最近 20 条通知"
-            }
+        Text(
+            tr("点击复查 4 步向导", "Tap to review 4-step wizard"),
+            fontSize = 11.sp,
+            color = Color.White.copy(alpha = 0.66f),
+            modifier = Modifier.padding(top = 8.dp)
         )
     }
 }
 
 @Composable
-private fun BatteryFooter(level: Int?) {
-    Plate(Modifier.fillMaxWidth(), padding = 14) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
-            val percent = level?.coerceIn(0, 100)
-            val tint = when {
-                percent == null -> Pencil
-                percent <= 20 -> Coral
-                percent <= 35 -> Amber
-                else -> Leaf
-            }
-            Column(Modifier.width(85.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    if (percent == null) "电池" else "$percent%",
-                    fontFamily = Mono, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink
-                )
-                Canvas(
-                    Modifier.fillMaxWidth().padding(top = 6.dp).height(11.dp)
-                        .clip(CircleShape).background(Mist)
-                        .semantics { contentDescription = "手机电量" }
-                ) {
-                    val end = size.width * (percent ?: 0) / 100f
-                    if (end > 0) clipRect(right = end) {
-                        drawRoundRect(
-                            Brush.horizontalGradient(listOf(tint, tint.copy(alpha = .72f))),
-                            cornerRadius = CornerRadius(size.height / 2f)
-                        )
-                    }
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                Text("长期插电放在桌面？", color = Ink, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
-                InfoText("建议在手机「电池保护」中开启 80% 充电上限以延长电池寿命", Modifier.padding(top = 3.dp))
-            }
-        }
+private fun StatusPillLine(text: String, accent: Color) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.10f))
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Box(Modifier.width(3.dp).height(16.dp).clip(CircleShape).background(accent))
+        Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 2, lineHeight = 15.sp)
     }
 }
+
+private fun stamp(epochMs: Long, isEn: Boolean): String = if (epochMs > 0) {
+    Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(stampFormat)
+} else if (isEn) "Unknown" else "时间未知"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ClockSheet(data: DashboardSnapshot, onDismiss: () -> Unit) {
+    val isEn = LocalAppEnglish.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("锁屏时钟", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(tr("锁屏时钟", "Lock Clock"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                "开启后，仅在 iPhone 已连接并显示锁屏时，自动截取锁屏上方的日期与时间区域，同步给已配对的 iPhone。该区域可能包含你放在时钟附近的其他内容。",
+                tr("开启后，仅在 iPhone 已连接并显示锁屏时，自动截取锁屏上方的日期与时间区域，同步给已配对的 iPhone。",
+                    "When enabled, captures the top lock-screen clock area only while connected and syncs it to your paired iPhone."),
                 fontSize = 14.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("自动截取锁屏时钟", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(tr("自动截取锁屏时钟", "Auto-Capture Lock Clock"), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 Switch(
-                    checked = data.captureEnabled, onCheckedChange = { HostDashboard.setCaptureEnabled(it) },
-                    modifier = Modifier.semantics { contentDescription = "自动截取锁屏时钟" }
+                    checked = data.captureEnabled,
+                    onCheckedChange = { HostDashboard.setCaptureEnabled(it) }
                 )
             }
             val image = data.clockImage?.takeIf { data.captureEnabled }
             if (image != null) {
                 Image(
-                    bitmap = image.asImageBitmap(), contentDescription = "最近一次锁屏时钟截图",
-                    contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                    bitmap = image.asImageBitmap(),
+                    contentDescription = tr("最近一次锁屏时钟截图", "Latest lock clock snapshot"),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)
                         .clip(RoundedCornerShape(18.dp)).background(Color.Black)
                 )
-                Text("最近截图 · ${stamp(data.capturedAtMs)}", fontSize = 13.sp)
+                Text("${tr("最近截图", "Captured")} · ${stamp(data.capturedAtMs, isEn)}", fontSize = 13.sp)
             } else {
                 Text(
-                    if (data.captureEnabled) "等待下一次可读取的锁屏画面。没有截图时显示本机当前时间。"
-                    else "当前显示本机时间。关闭自动截取会清除本机保存的锁屏截图。",
+                    if (data.captureEnabled) tr("等待下一次可读取的锁屏画面。没有截图时显示本机当前时间。", "Waiting for a readable lock screen. Local time is shown meanwhile.")
+                    else tr("当前显示本机时间。关闭自动截取会清除本机保存的锁屏截图。", "Showing local time. Disabling clears any saved lock-screen snapshot."),
                     fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -723,38 +1222,44 @@ private fun ClockSheet(data: DashboardSnapshot, onDismiss: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NotificationSheet(
-    data: DashboardSnapshot, enabled: Boolean, hasListener: Boolean,
-    onGrantListener: () -> Unit, onDismiss: () -> Unit
+    data: DashboardSnapshot,
+    enabled: Boolean,
+    hasListener: Boolean,
+    onGrantListener: () -> Unit,
+    onDismiss: () -> Unit
 ) {
+    val isEn = LocalAppEnglish.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("各应用活动通知", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(tr("各应用活动通知", "Active App Notifications"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
                 when {
-                    !enabled -> "如需要统计，请先开启主页「轻量通知同步」。"
-                    !data.notificationAccess -> "请在系统中授予通知使用权，并等待同步。"
-                    data.notifications.isEmpty() -> "当前没有活动通知。"
-                    else -> "按系统通知栏中仍存在的通知统计。应用合并通知时，条数可能与应用内未读消息数不同。"
+                    !enabled -> tr("如需要统计，请先开启主页「安卓通知」开关。", "Turn on the Alerts switch on the home screen first.")
+                    !data.notificationAccess -> tr("请在系统中授予通知使用权，并等待同步。", "Grant Notification Access in Android Settings to sync counts.")
+                    data.notifications.isEmpty() -> tr("当前没有活动通知。", "No active notifications right now.")
+                    else -> tr("按系统通知栏中仍存在的通知统计。应用合并通知时，条数可能与应用内未读消息数不同。",
+                        "Counts active items currently in Android's notification shade.")
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, lineHeight = 21.sp
             )
             if (enabled && !hasListener) {
-                OutlinedButton(onClick = onGrantListener) { Text("前往系统授予通知使用权") }
+                OutlinedButton(onClick = onGrantListener) { Text(tr("前往系统授予通知使用权", "Open Notification Access Settings")) }
             }
             if (enabled && data.notificationAccess) {
                 data.notifications.forEach { (name, count) ->
                     Row(
-                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                        Modifier.fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(name, modifier = Modifier.weight(1f))
-                        Text("$count 条", fontFamily = Mono, fontWeight = FontWeight.SemiBold)
+                        Text(if (isEn) "$count" else "$count 条", fontFamily = Mono, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

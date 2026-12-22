@@ -13,6 +13,7 @@ struct NativeKeyboardBar: View {
     let onEnter: () -> Void
     let onPasteClipboard: () -> Void
     let onDismiss: () -> Void
+    @Environment(\.appEnglish) private var isEn
 
     var body: some View {
         HStack(spacing: 8) {
@@ -28,7 +29,7 @@ struct NativeKeyboardBar: View {
                     Circle()
                         .fill(liveMode ? Color.green : Color.orange)
                         .frame(width: 6, height: 6)
-                    Text(liveMode ? "直输" : "草稿")
+                    Text(liveMode ? L("直输", "Live", en: isEn) : L("草稿", "Draft", en: isEn))
                         .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(.white)
@@ -37,13 +38,17 @@ struct NativeKeyboardBar: View {
                 .background(.white.opacity(0.14), in: Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(liveMode ? "切换为草稿发送模式" : "切换为实时直输模式")
+            .accessibilityLabel(liveMode
+                                ? L("切换为草稿发送模式", "Switch to draft mode", en: isEn)
+                                : L("切换为实时直输模式", "Switch to live typing mode", en: isEn))
 
             RemoteLiveTextField(
                 isFocused: isPresented,
                 liveMode: liveMode,
                 draftText: $draftText,
-                placeholder: liveMode ? "原机键盘直输（选词/退格/回车同步）" : "输入整段文字后点发送",
+                placeholder: liveMode
+                    ? L("原机键盘直输（选词/退格/回车同步）", "Live keyboard (words, backspace & Enter)", en: isEn)
+                    : L("输入整段文字后点发送", "Type message then tap Send", en: isEn),
                 onCommitText: onCommitText,
                 onBackspace: onBackspace,
                 onEnter: onEnter
@@ -53,7 +58,7 @@ struct NativeKeyboardBar: View {
             .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             if !liveMode {
-                Button("发送") {
+                Button(L("发送", "Send", en: isEn)) {
                     let value = draftText
                     guard !value.isEmpty else { return }
                     draftText = ""

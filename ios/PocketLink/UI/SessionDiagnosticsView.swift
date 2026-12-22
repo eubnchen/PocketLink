@@ -5,39 +5,40 @@ import UIKit
 struct SessionDiagnosticsView: View {
     @ObservedObject var controller: WebRtcController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appEnglish) private var isEn
     @State private var copied = false
 
     var body: some View {
         NavigationStack {
             List {
-                Section("连接与通道") {
-                    row("网络路由", controller.telemetry.route.rawValue)
-                    row("安卓后端", backendLabel(controller.diagnostics.backend))
-                    row("安卓阶段", controller.diagnostics.hostStage)
+                Section(L("连接与通道", "Connection & Channel", en: isEn)) {
+                    row(L("网络路由", "Route", en: isEn), controller.telemetry.route.rawValue)
+                    row(L("安卓后端", "Host Backend", en: isEn), backendLabel(controller.diagnostics.backend))
+                    row(L("安卓阶段", "Host Stage", en: isEn), controller.diagnostics.hostStage)
                     if !controller.diagnostics.hostDetail.isEmpty {
-                        row("错误分类", controller.diagnostics.hostDetail)
+                        row(L("错误分类", "Error Detail", en: isEn), controller.diagnostics.hostDetail)
                     }
-                    row("锁屏 / 亮屏", "\(controller.screen.lock?.rawValue ?? "legacy") / \(powerLabel)")
-                    row("等待首帧 / 黑帧", "\(controller.screen.waitingForPicture ? "是" : "否") / \(controller.screen.black ? "是" : "否")")
+                    row(L("锁屏 / 亮屏", "Lock / Screen", en: isEn), "\(controller.screen.lock?.rawValue ?? "legacy") / \(powerLabel)")
+                    row(L("等待首帧 / 黑帧", "Await Frame / Black", en: isEn), "\(controller.screen.waitingForPicture ? L("是", "Yes", en: isEn) : L("否", "No", en: isEn)) / \(controller.screen.black ? L("是", "Yes", en: isEn) : L("否", "No", en: isEn))")
                     if !controller.diagnostics.lastUnlockStatus.isEmpty {
-                        row("自动解锁状态", controller.diagnostics.lastUnlockStatus)
+                        row(L("自动解锁状态", "Auto-Unlock", en: isEn), controller.diagnostics.lastUnlockStatus)
                     }
                 }
 
-                Section("视频管线计数") {
-                    row("安卓已发送", "\(controller.diagnostics.hostFramesSent) 帧（关键帧 \(controller.diagnostics.hostKeyframesSent)）")
-                    row("iPhone 收到切片", "\(controller.diagnostics.chunksReceived)")
-                    row("iPhone 拼出帧", "\(controller.diagnostics.framesAssembled)（关键帧 \(controller.diagnostics.keyframesAssembled)）")
-                    row("主渲染器入队", "\(controller.diagnostics.framesRendered) 帧（\(controller.diagnostics.displayStatus)）")
+                Section(L("视频管线计数", "Video Pipeline", en: isEn)) {
+                    row(L("安卓已发送", "Host Sent", en: isEn), L("\(controller.diagnostics.hostFramesSent) 帧（关键帧 \(controller.diagnostics.hostKeyframesSent)）", "\(controller.diagnostics.hostFramesSent) frames (\(controller.diagnostics.hostKeyframesSent) IDR)", en: isEn))
+                    row(L("iPhone 收到切片", "Chunks Received", en: isEn), "\(controller.diagnostics.chunksReceived)")
+                    row(L("iPhone 拼出帧", "Assembled", en: isEn), L("\(controller.diagnostics.framesAssembled)（关键帧 \(controller.diagnostics.keyframesAssembled)）", "\(controller.diagnostics.framesAssembled) (\(controller.diagnostics.keyframesAssembled) IDR)", en: isEn))
+                    row(L("主渲染器入队", "Rendered", en: isEn), L("\(controller.diagnostics.framesRendered) 帧（\(controller.diagnostics.displayStatus)）", "\(controller.diagnostics.framesRendered) (\(controller.diagnostics.displayStatus))", en: isEn))
                     if !controller.diagnostics.lastDisplayError.isEmpty {
-                        row("渲染器错误", controller.diagnostics.lastDisplayError)
+                        row(L("渲染器错误", "Display Error", en: isEn), controller.diagnostics.lastDisplayError)
                     }
-                    row("旁路黑帧检测", controller.diagnostics.monitorStatus)
+                    row(L("旁路黑帧检测", "Black Monitor", en: isEn), controller.diagnostics.monitorStatus)
                 }
 
-                Section("关键时间线（相对建连耗时）") {
+                Section(L("关键时间线（相对建连耗时）", "Timeline (Since Connect)", en: isEn)) {
                     if controller.diagnostics.events.isEmpty {
-                        Text("暂无事件").foregroundStyle(.secondary)
+                        Text(L("暂无事件", "No events yet", en: isEn)).foregroundStyle(.secondary)
                     } else {
                         ForEach(Array(controller.diagnostics.events.enumerated()), id: \.offset) { _, event in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -58,23 +59,27 @@ struct SessionDiagnosticsView: View {
                         UIPasteboard.general.string = controller.formattedDiagnosticsSummary()
                         copied = true
                     } label: {
-                        Label(copied ? "已复制隐私安全诊断摘要" : "复制诊断摘要", systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc")
-                            .frame(maxWidth: .infinity)
+                        Label(
+                            copied ? L("已复制隐私安全诊断摘要", "Copied Privacy-Safe Summary", en: isEn) : L("复制诊断摘要", "Copy Diagnostics Summary", en: isEn),
+                            systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc"
+                        )
+                        .frame(maxWidth: .infinity)
                     }
                 } footer: {
-                    Text("仅包含耗时、计数与状态码，不含密钥、口令、剪贴板、IP 地址或截图。")
+                    Text(L("仅包含耗时、计数与状态码，不含密钥、口令、剪贴板、IP 地址或截图。",
+                           "Contains only timings, counters, and status codes—no keys, passcodes, clipboard, IPs, or screenshots.", en: isEn))
                 }
             }
             .scrollContentBackground(.hidden)
             .background { DashboardBackdrop() }
-            .navigationTitle("连接诊断")
+            .navigationTitle(L("连接诊断", "Diagnostics", en: isEn))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("刷新") { controller.refreshDiagnostics() }
+                    Button(L("刷新", "Refresh", en: isEn)) { controller.refreshDiagnostics() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L("完成", "Done", en: isEn)) { dismiss() }
                 }
             }
             .onAppear {

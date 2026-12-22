@@ -10,8 +10,10 @@ struct RemoteControlView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
-    @State private var sessionStarted = false
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @Environment(\.appEnglish) private var isEn
+
+    @State private var sessionStarted = false
     @StateObject private var controller: WebRtcController
     @State private var streamStarted: Date?
     @State private var destinationAfterPanel: PanelDestination?
@@ -19,6 +21,7 @@ struct RemoteControlView: View {
     @State private var showFloatingMenu = false
     @State private var showMoreTools = false
     @State private var showHomeBallGuide = false
+    @State private var showFullTouchHint = false
     @State private var showTextBar = false
     @State private var liveKeyboardMode = true
     @State private var textDraft = ""
@@ -26,6 +29,10 @@ struct RemoteControlView: View {
     @State private var showQualityPicker = false
     @State private var showSettings = false
     @State private var showDiagnostics = false
+
+    private var isFullTouch: Bool {
+        settings.hudStyle == .fullTouch
+    }
 
     init(
         device: PairedDevice,
@@ -78,6 +85,9 @@ struct RemoteControlView: View {
                 }
             }
         }
+        // In Full-Touchscreen mode, defer iOS system gestures on all edges so the first swipe up
+        // controls Android Home/Recents and exiting PocketLink requires a deliberate second swipe up.
+        .defersSystemGestures(on: isFullTouch ? .all : [])
         .onChange(of: phase, initial: true) { _, current in sceneChanged(current) }
         .onChange(of: settings.enableFrameReference) { _, enabled in
             controller.setPrivacy(foreground: phase == .active, inBackground: phase == .background, reference: enabled)
@@ -85,7 +95,7 @@ struct RemoteControlView: View {
         .onChange(of: needsProtection) { _, paused in
             if paused { hideControls() }
         }
-        // Keep the video HUD dark while sheets follow the system appearance.
+        // Keep the video HUD dark while sheets follow the selected app appearance.
         .environment(\.colorScheme, .dark)
         .onChange(of: controller.state, initial: true) { _, state in
             if state == .streaming {
@@ -95,7 +105,22 @@ struct RemoteControlView: View {
                 if state == .idle { streamStarted = nil }
             }
         }
-        .statusBarHidden(settings.hudStyle == .floatingBall || !showToolbar)
+        .task(id: "\(controller.state == .streaming)-\(isFullTouch)") {
+            guard controller.state == .streaming, isFullTouch else {
+                showFullTouchHint = false
+                return
+            }
+            withAnimation(.easeOut(duration: 0.25)) {
+                showFullTouchHint = true
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(4500))
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    showFullTouchHint = false
+                }
+            } catch {}
+        }
+        .statusBarHidden(settings.hudStyle != .bottomBar || !showToolbar)
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = settings.keepScreenAwake
         }
@@ -114,19 +139,27 @@ struct RemoteControlView: View {
         }
         .sheet(isPresented: $showFloatingMenu, onDismiss: finishPanelDismissal) {
             floatingControlSheet
+                .preferredColorScheme(settings.themeMode.colorScheme)
+                .environment(\.appEnglish, settings.isEnglish)
         }
         .sheet(isPresented: $showNotifications) {
             NotificationDrawerView(deviceName: device.name, notifications: controller.notifications)
+                .preferredColorScheme(settings.themeMode.colorScheme)
+                .environment(\.appEnglish, settings.isEnglish)
         }
         .sheet(isPresented: $showSettings) {
             AppSettingsView(settings: settings)
+                .preferredColorScheme(settings.themeMode.colorScheme)
+                .environment(\.appEnglish, settings.isEnglish)
         }
         .sheet(isPresented: $showDiagnostics) {
             SessionDiagnosticsView(controller: controller)
+                .preferredColorScheme(settings.themeMode.colorScheme)
+                .environment(\.appEnglish, settings.isEnglish)
         }
-        .confirmationDialog("切换远控画质", isPresented: $showQualityPicker, titleVisibility: .visible) {
+        .confirmationDialog(L("切换远控画质", "Video Quality", en: isEn), isPresented: $showQualityPicker, titleVisibility: .visible) {
             ForEach(VideoQualityPreset.presets, id: \.self) { preset in
-                Button(preset.label) {
+                Button(preset.displayLabel(en: isEn)) {
                     triggerHaptic()
                     controller.applyQuality(preset)
                 }
@@ -136,22 +169,47 @@ struct RemoteControlView: View {
 
     private func liveControls(_ geo: GeometryProxy) -> some View {
         ZStack {
-            // Direct UIKit multi-touch overlay mapped strictly to the video aspect-fit rect
+            // Direct UIKit multi-touch overlay mapped to the video aspect-fit rect
             TouchOverlayView(
                 videoWidth: controller.videoWidth,
-                videoHeight: controller.videoHeight
+                videoHeight: controller.videoHeight,
+                fullTouchMode: isFullTouch,
+                onThreeFingerTap: {
+                    guard isFullTouch, controller.state == .streaming else { return }
+                    triggerHaptic()
+                    showTextBar = false
+                    showFloatingMenu = true
+                }
             ) { action, pid, nx, ny in
                 controller.sendTouch(action: action, pointerId: pid, xNorm: nx, yNorm: ny)
             }
             .ignoresSafeArea()
             .allowsHitTesting(controller.acceptsInput)
 
+            // One-handed quick panel trigger at top-center safe-area notch in Full-Touch mode
+            // (double-tap only so single-finger pull-down still opens Android's notification shade).
+            if isFullTouch && controller.state == .streaming && !showTextBar {
+                VStack {
+                    Color.clear
+                        .frame(width: 148, height: 34)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            triggerHaptic()
+                            showTextBar = false
+                            showFloatingMenu = true
+                        }
+                        .accessibilityLabel(L("双击打开远控快捷面板", "Double-tap for remote control panel", en: isEn))
+                    Spacer()
+                }
+                .ignoresSafeArea(edges: .top)
+            }
+
             // Connection status overlay when not yet streaming
             if controller.state != .streaming {
                 statusOverlay
             }
 
-            // Top toast banner & Chinese IME bar
+            // Top toast banner & HUD controls
             VStack {
                 if settings.hudStyle == .bottomBar {
                     topStatusBar
@@ -160,7 +218,7 @@ struct RemoteControlView: View {
                         Button {
                             exitSession()
                         } label: {
-                            Label("返回", systemImage: "chevron.left")
+                            Label(L("返回", "Back", en: isEn), systemImage: "chevron.left")
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 12)
@@ -171,9 +229,29 @@ struct RemoteControlView: View {
                     }
                 }
 
+                if showFullTouchHint && isFullTouch && controller.state == .streaming {
+                    Text(L("全触屏模式 · 底部上滑回安卓桌面 · 连续上滑两次退回 iPhone · 三指轻点呼出面板",
+                           "Full-Touch · Swipe up for Android Home · Swipe up twice to leave PocketLink · 3-finger tap for panel",
+                           en: isEn))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.black.opacity(0.76), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(.white.opacity(0.24), lineWidth: 0.8)
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
                 if let toast = controller.toastBanner {
                     Button {
-                        if !controller.lastRemoteClipboard.isEmpty && toast.contains("剪贴板") {
+                        if !controller.lastRemoteClipboard.isEmpty && (toast.contains("剪贴板") || toast.lowercased().contains("clipboard")) {
                             UIPasteboard.general.string = controller.lastRemoteClipboard
                         }
                     } label: {
@@ -277,7 +355,6 @@ struct RemoteControlView: View {
             if !sessionStarted { beginSession() }
         } else {
             hideControls()
-            // The system biometric prompt itself can temporarily make the scene inactive.
             if current == .background {
                 stopSession()
             }
@@ -300,7 +377,6 @@ struct RemoteControlView: View {
         showFloatingMenu = false
     }
 
-    // Present the next sheet after the previous one has fully dismissed.
     private func finishPanelDismissal() {
         guard let destination = destinationAfterPanel, !needsProtection, sessionStarted else { return }
         destinationAfterPanel = nil
@@ -320,12 +396,12 @@ struct RemoteControlView: View {
 
     private var smartPowerAppearance: (icon: String, title: String, shortTitle: String, tint: Color) {
         if controller.isRemoteAsleep {
-            return ("sun.max.fill", "亮屏唤醒", "唤醒", .orange)
+            return ("sun.max.fill", L("亮屏唤醒", "Wake Screen", en: isEn), L("唤醒", "Wake", en: isEn), .orange)
         }
         if controller.physicalScreenOff {
-            return ("eye.fill", "点亮屏幕", "点亮", .orange)
+            return ("eye.fill", L("点亮屏幕", "Screen On", en: isEn), L("点亮", "Light", en: isEn), .orange)
         }
-        return ("moon.fill", "息屏控机", "息屏控", .indigo)
+        return ("moon.fill", L("息屏控机", "Screen Off", en: isEn), L("息屏控", "Stealth", en: isEn), .indigo)
     }
 
     private func pasteLocalClipboardToRemote() {
@@ -333,7 +409,7 @@ struct RemoteControlView: View {
             triggerHaptic()
             controller.sendClipboard(clip, paste: true)
         } else {
-            controller.notifyToast("iPhone 剪贴板为空")
+            controller.notifyToast(L("iPhone 剪贴板为空", "iPhone clipboard is empty", en: isEn))
         }
     }
 
@@ -345,21 +421,23 @@ struct RemoteControlView: View {
         ScrollView {
             VStack(spacing: 13) {
                 HStack(spacing: 8) {
-                    Text("远控快捷面板")
+                    Text(L("远控快捷面板", "Remote Panel", en: isEn))
                         .font(.headline.weight(.bold))
                     Spacer()
-                    Button {
-                        dismissPanel(to: .homeGuide)
-                    } label: {
-                        Image(systemName: "questionmark")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 36, height: 36)
-                            .liquidGlassCapsule()
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                    if settings.hudStyle == .floatingBall {
+                        Button {
+                            dismissPanel(to: .homeGuide)
+                        } label: {
+                            Image(systemName: "questionmark")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 36, height: 36)
+                                .liquidGlassCapsule()
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(L("悬浮 Home 键操作引导", "Floating Home button guide", en: isEn))
                     }
-                    .accessibilityLabel("悬浮 Home 键操作引导")
                     Button {
                         dismissPanel(to: .diagnostics)
                     } label: {
@@ -371,8 +449,8 @@ struct RemoteControlView: View {
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("连接诊断")
-                    Button("关闭") { showFloatingMenu = false }
+                    .accessibilityLabel(L("连接诊断", "Diagnostics", en: isEn))
+                    Button(L("关闭", "Close", en: isEn)) { showFloatingMenu = false }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 14)
@@ -383,9 +461,9 @@ struct RemoteControlView: View {
                 }
                 panelStatus
                 HStack(spacing: 8) {
-                    navPill("chevron.left", "返回") { sendKeyAndCloseMenu(.back) }
-                    navPill("circle", "主页") { sendKeyAndCloseMenu(.home) }
-                    navPill("square.on.square", "多任务") { sendKeyAndCloseMenu(.recents) }
+                    navPill("chevron.left", L("返回", "Back", en: isEn)) { sendKeyAndCloseMenu(.back) }
+                    navPill("circle", L("主页", "Home", en: isEn)) { sendKeyAndCloseMenu(.home) }
+                    navPill("square.on.square", L("多任务", "Recents", en: isEn)) { sendKeyAndCloseMenu(.recents) }
                 }
                 panelActions
                 moreToolsSection
@@ -393,7 +471,7 @@ struct RemoteControlView: View {
                     showFloatingMenu = false
                     exitSession()
                 } label: {
-                    Label("结束远控", systemImage: "power")
+                    Label(L("结束远控", "Disconnect", en: isEn), systemImage: "power")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 50)
@@ -434,7 +512,7 @@ struct RemoteControlView: View {
                     .lineLimit(1)
                 Spacer(minLength: 2)
                 if connected {
-                    Text(telemetry.route.rawValue)
+                    Text(routeLabel(telemetry.route))
                         .foregroundStyle(signalColor)
                         .font(.caption.weight(.semibold))
                 }
@@ -444,9 +522,9 @@ struct RemoteControlView: View {
             }
             if connected {
                 HStack {
-                    Text(controller.selectedQuality.label)
+                    Text(controller.selectedQuality.displayLabel(en: isEn))
                     Spacer()
-                    Text(settings.adaptiveVideo ? "自动调整" : "固定画质")
+                    Text(settings.adaptiveVideo ? L("自动调整", "Adaptive", en: isEn) : L("固定画质", "Fixed", en: isEn))
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -455,18 +533,27 @@ struct RemoteControlView: View {
                     if let streamStarted {
                         TimelineView(.periodic(from: streamStarted, by: 1)) { context in
                             let elapsed = max(0, Int(context.date.timeIntervalSince(streamStarted)))
-                            metric("本次控制", String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+                            metric(L("本次控制", "Session", en: isEn), String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
                         }
                     }
-                    metric("帧率", "\(telemetry.fps) fps")
-                    metric("延迟", "\(telemetry.rttMs) ms")
-                    metric("码率", String(format: "%.1f Mbps", Double(telemetry.kbps) / 1_000))
+                    metric(L("帧率", "FPS", en: isEn), "\(telemetry.fps) fps")
+                    metric(L("延迟", "RTT", en: isEn), "\(telemetry.rttMs) ms")
+                    metric(L("码率", "Bitrate", en: isEn), String(format: "%.1f Mbps", Double(telemetry.kbps) / 1_000))
                 }
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
         .liquidGlass(radius: 26, elevated: false)
+    }
+
+    private func routeLabel(_ route: ConnectionPath) -> String {
+        guard isEn else { return route.rawValue }
+        switch route {
+        case .direct: return "Direct"
+        case .relay: return "Relay"
+        case .unknown: return "Connected"
+        }
     }
 
     private func batteryIndicator(level: Int, charging: Bool) -> some View {
@@ -487,7 +574,7 @@ struct RemoteControlView: View {
         }
         .font(.caption)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("电量 \(level)%\(charging ? "，充电中" : "")")
+        .accessibilityLabel(L("电量 \(level)%\(charging ? "，充电中" : "")", "Battery \(level)%\(charging ? ", charging" : "")", en: isEn))
     }
 
     private func metric(_ title: String, _ value: String) -> some View {
@@ -509,39 +596,39 @@ struct RemoteControlView: View {
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: count)
         let power = smartPowerAppearance
         return LazyVGrid(columns: columns, spacing: 8) {
-            sheetTile("keyboard", "原机键盘") { dismissPanel(to: .typing) }
+            sheetTile("keyboard", L("原机键盘", "Keyboard", en: isEn)) { dismissPanel(to: .typing) }
             sheetTile(power.icon, power.title, tint: power.tint) {
                 triggerHaptic()
                 controller.toggleSmartScreenPower()
                 showFloatingMenu = false
             }
-            sheetTile("doc.on.doc", "发剪贴板") {
+            sheetTile("doc.on.doc", L("发剪贴板", "Send Clip", en: isEn)) {
                 if let clip = UIPasteboard.general.string, !clip.isEmpty {
                     triggerHaptic()
                     controller.sendClipboard(clip, paste: false)
                 } else {
-                    controller.notifyToast("iPhone 剪贴板为空")
+                    controller.notifyToast(L("iPhone 剪贴板为空", "iPhone clipboard is empty", en: isEn))
                 }
                 showFloatingMenu = false
             }
-            sheetTile("bell.fill", "通知(\(controller.notifications.count))",
+            sheetTile("bell.fill", L("通知(\(controller.notifications.count))", "Alerts(\(controller.notifications.count))", en: isEn),
                       tint: controller.notifications.isEmpty ? .secondary : .orange) {
                 dismissPanel(to: .notifications)
             }
-            sheetTile("speaker.plus", "音量 +") {
+            sheetTile("speaker.plus", L("音量 +", "Vol +", en: isEn)) {
                 triggerHaptic()
                 controller.sendKey(.volumeUp)
             }
-            sheetTile("speaker.minus", "音量 -") {
+            sheetTile("speaker.minus", L("音量 -", "Vol -", en: isEn)) {
                 triggerHaptic()
                 controller.sendKey(.volumeDown)
             }
-            sheetTile("rotate.right", "旋转屏幕") {
+            sheetTile("rotate.right", L("旋转屏幕", "Rotate", en: isEn)) {
                 triggerHaptic()
                 controller.rotateDevice()
                 showFloatingMenu = false
             }
-            sheetTile("sparkles.tv", "切换画质") { dismissPanel(to: .quality) }
+            sheetTile("sparkles.tv", L("切换画质", "Quality", en: isEn)) { dismissPanel(to: .quality) }
         }
     }
 
@@ -556,10 +643,10 @@ struct RemoteControlView: View {
                     Image(systemName: "ellipsis.circle.fill")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
-                    Text("更多工具")
+                    Text(L("更多工具", "More Tools", en: isEn))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("刷新 · 剪贴板 · 引导 · 设置")
+                    Text(L("刷新 · 剪贴板 · 引导 · 设置", "Refresh · Clipboard · Guide · Settings", en: isEn))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -578,16 +665,16 @@ struct RemoteControlView: View {
                 Divider().overlay(.primary.opacity(0.08)).padding(.horizontal, 14)
                 moreToolRow(
                     icon: "hand.tap",
-                    title: "悬浮 Home 键操作引导",
-                    subtitle: "分步演示单击、双击、上拉面板与贴边拖动"
+                    title: L("悬浮 Home 键操作引导", "Floating Home Button Guide", en: isEn),
+                    subtitle: L("分步演示单击、双击、上拉面板与贴边拖动", "Step-by-step walkthrough of Home button gestures", en: isEn)
                 ) {
                     dismissPanel(to: .homeGuide)
                 }
                 Divider().overlay(.primary.opacity(0.08)).padding(.horizontal, 14)
                 moreToolRow(
                     icon: "arrow.clockwise",
-                    title: "刷新画面",
-                    subtitle: "画面卡住、花屏或黑屏时重新拉取关键帧"
+                    title: L("刷新画面", "Refresh Video", en: isEn),
+                    subtitle: L("画面卡住、花屏或黑屏时重新拉取关键帧", "Request a fresh keyframe if video freezes", en: isEn)
                 ) {
                     triggerHaptic()
                     controller.refreshVideo()
@@ -597,33 +684,33 @@ struct RemoteControlView: View {
                 let remoteClip = controller.lastRemoteClipboard
                 moreToolRow(
                     icon: "clipboard",
-                    title: "复制手机剪贴板",
+                    title: L("复制手机剪贴板", "Copy Android Clipboard", en: isEn),
                     subtitle: remoteClip.isEmpty
-                        ? "暂未收到手机复制内容（安卓端复制后自动同步到这里）"
-                        : "点击写入 iPhone：\(remoteClip.prefix(24))"
+                        ? L("暂未收到手机复制内容（安卓端复制后自动同步到这里）", "No Android clipboard received yet", en: isEn)
+                        : L("点击写入 iPhone：\(remoteClip.prefix(24))", "Copy to iPhone: \(remoteClip.prefix(24))", en: isEn)
                 ) {
                     if !remoteClip.isEmpty {
                         triggerHaptic()
                         UIPasteboard.general.string = remoteClip
-                        controller.notifyToast("已复制手机剪贴板到 iPhone")
+                        controller.notifyToast(L("已复制手机剪贴板到 iPhone", "Copied Android clipboard to iPhone", en: isEn))
                     } else {
-                        controller.notifyToast("暂未收到手机剪贴板内容")
+                        controller.notifyToast(L("暂未收到手机剪贴板内容", "No Android clipboard content yet", en: isEn))
                     }
                     showFloatingMenu = false
                 }
                 Divider().overlay(.primary.opacity(0.08)).padding(.horizontal, 14)
                 moreToolRow(
                     icon: "stethoscope",
-                    title: "连接诊断",
-                    subtitle: "查看连接路线、帧率与自动解锁日志"
+                    title: L("连接诊断", "Connection Diagnostics", en: isEn),
+                    subtitle: L("查看连接路线、帧率与自动解锁日志", "Inspect route, FPS, and auto-unlock logs", en: isEn)
                 ) {
                     dismissPanel(to: .diagnostics)
                 }
                 Divider().overlay(.primary.opacity(0.08)).padding(.horizontal, 14)
                 moreToolRow(
                     icon: "gearshape",
-                    title: "App 设置",
-                    subtitle: "默认画质、剪贴板自动同步与操作栏样式"
+                    title: L("App 设置", "App Settings", en: isEn),
+                    subtitle: L("主题语言、画质、剪贴板与触控模式", "Theme, language, quality, and control mode", en: isEn)
                 ) {
                     dismissPanel(to: .settings)
                 }
@@ -720,7 +807,7 @@ struct RemoteControlView: View {
         onExit()
     }
 
-    // MARK: - Status, Classic Bars & Chinese Input Bar
+    // MARK: - Status & Classic Bottom Bar
 
     private var statusOverlay: some View {
         VStack(spacing: 14) {
@@ -734,7 +821,8 @@ struct RemoteControlView: View {
                 Image(systemName: "moon.zzz.fill")
                     .font(.largeTitle)
                     .foregroundStyle(.yellow)
-                Text("\(device.name) 当前离线，等待其常驻服务上线…")
+                Text(L("\(device.name) 当前离线，等待其常驻服务上线…",
+                       "\(device.name) is offline, waiting for host service…", en: isEn))
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
             case .error(let msg):
@@ -744,7 +832,7 @@ struct RemoteControlView: View {
                 Text(msg)
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
-                Button("重新连接") {
+                Button(L("重新连接", "Reconnect", en: isEn)) {
                     beginSession()
                 }
                 .buttonStyle(.borderedProminent)
@@ -837,30 +925,30 @@ struct RemoteControlView: View {
         let power = smartPowerAppearance
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
-                hudButton("chevron.left", "返回") { triggerHaptic(); controller.sendKey(.back) }
-                hudButton("circle", "主页") { triggerHaptic(); controller.sendKey(.home) }
-                hudButton("square.on.square", "多任务") { triggerHaptic(); controller.sendKey(.recents) }
-                hudButton("keyboard", "原机键盘") {
+                hudButton("chevron.left", L("返回", "Back", en: isEn)) { triggerHaptic(); controller.sendKey(.back) }
+                hudButton("circle", L("主页", "Home", en: isEn)) { triggerHaptic(); controller.sendKey(.home) }
+                hudButton("square.on.square", L("多任务", "Recents", en: isEn)) { triggerHaptic(); controller.sendKey(.recents) }
+                hudButton("keyboard", L("原机键盘", "Keyboard", en: isEn)) {
                     showTextBar.toggle()
                 }
-                hudButton("doc.on.doc", "发剪贴板") {
+                hudButton("doc.on.doc", L("发剪贴板", "Send Clip", en: isEn)) {
                     if let clip = UIPasteboard.general.string, !clip.isEmpty {
                         triggerHaptic()
                         controller.sendClipboard(clip, paste: false)
                     } else {
-                        controller.notifyToast("iPhone 剪贴板为空")
+                        controller.notifyToast(L("iPhone 剪贴板为空", "iPhone clipboard is empty", en: isEn))
                     }
                 }
                 hudButton(power.icon, power.shortTitle) {
                     triggerHaptic()
                     controller.toggleSmartScreenPower()
                 }
-                hudButton("speaker.plus", "音量+") { triggerHaptic(); controller.sendKey(.volumeUp) }
-                hudButton("speaker.minus", "音量-") { triggerHaptic(); controller.sendKey(.volumeDown) }
-                hudButton("rotate.right", "旋转") { triggerHaptic(); controller.rotateDevice() }
-                hudButton("sparkles.tv", "画质") { showQualityPicker = true }
-                hudButton("gearshape", "设置") { showSettings = true }
-                hudButton("arrow.clockwise", "刷新帧") {
+                hudButton("speaker.plus", L("音量+", "Vol+", en: isEn)) { triggerHaptic(); controller.sendKey(.volumeUp) }
+                hudButton("speaker.minus", L("音量-", "Vol-", en: isEn)) { triggerHaptic(); controller.sendKey(.volumeDown) }
+                hudButton("rotate.right", L("旋转", "Rotate", en: isEn)) { triggerHaptic(); controller.rotateDevice() }
+                hudButton("sparkles.tv", L("画质", "Quality", en: isEn)) { showQualityPicker = true }
+                hudButton("gearshape", L("设置", "Settings", en: isEn)) { showSettings = true }
+                hudButton("arrow.clockwise", L("刷新帧", "Refresh", en: isEn)) {
                     triggerHaptic()
                     controller.refreshVideo()
                 }
@@ -889,15 +977,17 @@ private struct NotificationDrawerView: View {
     let deviceName: String
     let notifications: [SyncedNotification]
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appEnglish) private var isEn
 
     var body: some View {
         NavigationStack {
             Group {
                 if notifications.isEmpty {
                     ContentUnavailableView(
-                        "暂无同步通知",
+                        L("暂无同步通知", "No Synced Alerts", en: isEn),
                         systemImage: "bell.slash",
-                        description: Text("在 Android 端开启「轻量通知同步」后，连接时将自动显示最近 20 条通知。")
+                        description: Text(L("在 Android 端开启「轻量通知同步」后，连接时将自动显示最近 20 条通知。",
+                                            "Enable Lightweight Notification Sync on Android to show up to 20 recent alerts here.", en: isEn))
                     )
                 } else {
                     List(notifications) { item in
@@ -925,11 +1015,11 @@ private struct NotificationDrawerView: View {
                     }
                 }
             }
-            .navigationTitle("\(deviceName) 通知")
+            .navigationTitle(L("\(deviceName) 通知", "\(deviceName) Alerts", en: isEn))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L("完成", "Done", en: isEn)) { dismiss() }
                 }
             }
         }

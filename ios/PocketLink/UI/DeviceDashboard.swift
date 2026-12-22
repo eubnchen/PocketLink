@@ -2,19 +2,20 @@ import PocketLinkCore
 import SwiftUI
 
 enum DashboardDate {
-    static func text(_ date: Date, zone: TimeZone, format: String) -> String {
+    static func text(_ date: Date, zone: TimeZone, format: String, en: Bool = false) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.locale = Locale(identifier: en ? "en_US_POSIX" : "zh_CN")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = zone
         formatter.dateFormat = format
         return formatter.string(from: date)
     }
 
-    static func sync(_ snapshot: RemoteDashboard?) -> String {
-        guard let snapshot else { return "连接后同步" }
-        let stamp = text(snapshot.updatedAt, zone: snapshot.timeZone, format: "M月d日 HH:mm")
-        return "上次同步 \(stamp)"
+    static func sync(_ snapshot: RemoteDashboard?, en: Bool = false) -> String {
+        guard let snapshot else { return en ? "Syncs on connect" : "连接后同步" }
+        let fmt = en ? "MMM d, HH:mm" : "M月d日 HH:mm"
+        let stamp = text(snapshot.updatedAt, zone: snapshot.timeZone, format: fmt, en: en)
+        return en ? "Last sync \(stamp)" : "上次同步 \(stamp)"
     }
 
     /// Returns 0...6 for Monday...Sunday in the given timezone.
@@ -25,32 +26,30 @@ enum DashboardDate {
         return (weekday + 5) % 7
     }
 
-    static func compactDuration(seconds: Int) -> String {
+    /// Natural localized duration ("56 分钟", "1 小时 28 分钟" / "56 min", "1h 28m").
+    static func durationText(seconds: Int, en: Bool) -> String {
         let clamped = max(0, seconds)
+        if clamped == 0 {
+            return en ? "0 min" : "0 分钟"
+        }
+        if clamped < 60 {
+            return en ? "<1 min" : "不足 1 分钟"
+        }
         let hours = clamped / 3600
         let mins = (clamped % 3600) / 60
         if hours > 0 {
-            return String(format: "%02d:%02d", hours, mins)
+            if mins > 0 {
+                return en ? "\(hours)h \(mins)m" : "\(hours) 小时 \(mins) 分钟"
+            }
+            return en ? "\(hours)h" : "\(hours) 小时"
         }
-        return "\(mins)m"
-    }
-
-    static func dayMinutesLabel(seconds: Int) -> String {
-        let clamped = max(0, seconds)
-        if clamped == 0 { return "0m" }
-        if clamped < 60 { return "<1m" }
-        let hours = clamped / 3600
-        let mins = (clamped % 3600) / 60
-        if hours > 0 {
-            return mins > 0 ? "\(hours)h\(mins)m" : "\(hours)h"
-        }
-        return "\(mins)m"
+        return en ? "\(mins) min" : "\(mins) 分钟"
     }
 }
 
 /// Optical frosted squircle hero card (Scheme 2):
 /// Device name + real-time Online/Offline indicator + hairline ↗ connect +
-/// interactive Mon–Sun glowing Bezier usage curve + period switcher.
+/// interactive Mon–Sun glowing Bezier usage curve + localized period switcher.
 struct OpticalDeviceHeroCard<MenuContent: View>: View {
     let device: PairedDevice
     let snapshot: RemoteDashboard?
@@ -62,7 +61,15 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
     let onConnect: () -> Void
     @ViewBuilder let menuContent: () -> MenuContent
 
-    private let days = ["一", "二", "三", "四", "五", "六", "日"]
+    @Environment(\.appEnglish) private var isEn
+
+    private var days: [String] {
+        isEn ? ["M", "T", "W", "T", "F", "S", "S"] : ["一", "二", "三", "四", "五", "六", "日"]
+    }
+
+    private var dayShortNames: [String] {
+        isEn ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] : ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+    }
 
     private var weekSeconds: [Int] {
         if let week = snapshot?.weekSec, week.count == 7 {
@@ -75,19 +82,23 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
         var cal = Calendar(identifier: .gregorian)
         if let snapshot { cal.timeZone = snapshot.timeZone }
         let stale = snapshot.map { !cal.isDateInToday($0.updatedAt) } ?? false
-        let labels = stale ? ["当日", "当周", "当月", "累计"] : ["今日", "本周", "本月", "累计"]
+        let labels: [String] = if isEn {
+            stale ? ["Day", "Week", "Month", "Total"] : ["Today", "Week", "Month", "Total"]
+        } else {
+            stale ? ["当日", "当周", "当月", "累计"] : ["今日", "本周", "本月", "累计"]
+        }
         let idx = max(0, min(3, periodIndex))
         let label = labels[idx]
         guard let items = snapshot?.durationSec, items.indices.contains(idx) else {
             return "\(label) —"
         }
-        return "\(label) \(DashboardDate.compactDuration(seconds: items[idx]))"
+        return "\(label) \(DashboardDate.durationText(seconds: items[idx], en: isEn))"
     }
 
     private var selectedDayLabel: String {
         let safeDay = max(0, min(6, selectedDay))
         let sec = weekSeconds[safeDay]
-        return "周\(days[safeDay]) \(DashboardDate.dayMinutesLabel(seconds: sec))"
+        return "\(dayShortNames[safeDay]) \(DashboardDate.durationText(seconds: sec, en: isEn))"
     }
 
     var body: some View {
@@ -105,7 +116,7 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                         PresenceStatusBadge(state: presence)
                         TimelineView(.everyMinute) { timeline in
                             let zone = snapshot?.timeZone ?? .current
-                            Text("\(DashboardDate.text(timeline.date, zone: zone, format: "HH:mm")) · \(qualityLabel)")
+                            Text("\(DashboardDate.text(timeline.date, zone: zone, format: "HH:mm", en: isEn)) · \(qualityLabel)")
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                                 .foregroundStyle(.white.opacity(0.62))
                                 .lineLimit(1)
@@ -127,7 +138,7 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                             .background(.white.opacity(0.10), in: Circle())
                             .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
                     }
-                    .accessibilityLabel("设备选项")
+                    .accessibilityLabel(L("设备选项", "Device options", en: isEn))
 
                     Button(action: onConnect) {
                         Image(systemName: needsReview ? "gearshape" : "arrow.up.right")
@@ -147,7 +158,11 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                             )
                     }
                     .buttonStyle(ScalePressButtonStyle())
-                    .accessibilityLabel(needsReview ? "调整连接保护" : "一键连接 \(device.name)")
+                    .accessibilityLabel(
+                        needsReview
+                            ? L("调整连接保护", "Review connection protection", en: isEn)
+                            : L("一键连接 \(device.name)", "Connect to \(device.name)", en: isEn)
+                    )
                 }
             }
 
@@ -186,12 +201,12 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                     }
                     .buttonStyle(.plain)
                     .frame(maxWidth: .infinity)
-                    .accessibilityLabel("周\(days[day])")
+                    .accessibilityLabel(dayShortNames[day])
                 }
             }
 
-            // Bottom Period Switcher Row (< 今日 01:28 · 周三 45m >)
-            HStack(spacing: 10) {
+            // Bottom Period Switcher Row (< 累计 56 分钟 · 周三 12 分钟 >)
+            HStack(spacing: 8) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         periodIndex = (periodIndex + 3) % 4
@@ -200,17 +215,17 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.74))
-                        .frame(width: 28, height: 26)
+                        .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("上一个统计周期")
+                .accessibilityLabel(L("上一个统计周期", "Previous period", en: isEn))
 
                 Text("\(periodTitleAndValue) · \(selectedDayLabel)")
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.90))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.72)
                     .contentTransition(.numericText())
 
                 Button {
@@ -221,11 +236,11 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.74))
-                        .frame(width: 28, height: 26)
+                        .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("下一个统计周期")
+                .accessibilityLabel(L("下一个统计周期", "Next period", en: isEn))
             }
         }
         .padding(.horizontal, 20)
@@ -237,13 +252,14 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
 /// Real-time Online / Offline indicator with gentle emerald breathing halo when online.
 struct PresenceStatusBadge: View {
     let state: DevicePresenceState
+    @Environment(\.appEnglish) private var isEn
     @State private var pulsing = false
 
     private var label: String {
         switch state {
-        case .online: return "在线"
-        case .offline: return "离线"
-        case .checking: return "检测中"
+        case .online: return L("在线", "Online", en: isEn)
+        case .offline: return L("离线", "Offline", en: isEn)
+        case .checking: return L("检测中", "Checking", en: isEn)
         }
     }
 
@@ -318,7 +334,6 @@ private struct OpticalUsageCurveView: View {
 
             ZStack {
                 Canvas { context, size in
-                    // Horizontal dashed reference baselines
                     for guideY in [bottomLineY, topPad + (bottomLineY - topPad) * 0.48] {
                         var guide = Path()
                         guide.move(to: CGPoint(x: 4, y: guideY))
@@ -330,7 +345,6 @@ private struct OpticalUsageCurveView: View {
                         )
                     }
 
-                    // Smooth cubic midpoint Bezier curve
                     var curve = Path()
                     if let first = points.first {
                         curve.move(to: first)
@@ -346,13 +360,11 @@ private struct OpticalUsageCurveView: View {
                         }
                     }
 
-                    // Soft luminous bloom beneath stroke
                     context.stroke(
                         curve,
                         with: .color(.white.opacity(0.24)),
                         style: StrokeStyle(lineWidth: 5.0, lineCap: .round, lineJoin: .round)
                     )
-                    // Primary crisp optical line
                     context.stroke(
                         curve,
                         with: .color(.white.opacity(0.92)),
@@ -360,7 +372,6 @@ private struct OpticalUsageCurveView: View {
                     )
                 }
 
-                // Animated vertical drop hairline + optical focus lens
                 Path { path in
                     path.move(to: CGPoint(x: focus.x, y: focus.y + 4))
                     path.addLine(to: CGPoint(x: focus.x, y: bottomLineY))
@@ -387,11 +398,13 @@ private struct OpticalUsageCurveView: View {
     }
 }
 
-/// Scheme 2 Lower Left Optical Card (matching 34pt squircle rounded corners — NOT a capsule!):
-/// Battery luminous readout + progress strip + lock-clock status tap entry.
+/// Scheme 2 Lower Left Optical Card (matching 34pt squircle rounded corners):
+/// Background color dynamically shifts with battery level:
+/// 0–25% Coral-Crimson (Low), 26–65% Golden-Amber (Medium), 66–100% Emerald-Jade (High), nil Slate.
 struct OpticalBatteryTile: View {
     let snapshot: RemoteDashboard?
     let onOpenClockDetail: () -> Void
+    @Environment(\.appEnglish) private var isEn
 
     private var charge: Int? {
         guard let value = snapshot?.battery, (0...100).contains(value) else { return nil }
@@ -399,32 +412,38 @@ struct OpticalBatteryTile: View {
     }
 
     private var palette: OpticalTilePalette {
-        guard let charge else { return .emerald }
-        return charge <= 25 ? .amber : .emerald
+        guard let charge else { return .slate }
+        switch charge {
+        case ...25: return .batteryLow
+        case 26...65: return .batteryMid
+        default: return .batteryHigh
+        }
     }
 
     private var statusTag: String {
-        guard let charge else { return "待同步" }
-        if charge >= 80 { return "电量充足" }
-        if charge <= 25 { return "低电量" }
-        return "状态良好"
+        guard let charge else { return L("待同步", "Pending", en: isEn) }
+        switch charge {
+        case ...25: return L("电量不足", "Low", en: isEn)
+        case 26...65: return L("半格电量", "Medium", en: isEn)
+        default: return L("电量充足", "Healthy", en: isEn)
+        }
     }
 
     var body: some View {
         Button(action: onOpenClockDetail) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    Text("设备电量")
+                    Text(L("设备电量", "Battery", en: isEn))
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .foregroundStyle(.white.opacity(0.86))
                     Spacer(minLength: 4)
                     Text(statusTag)
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(.white.opacity(0.94))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
-                        .background(.white.opacity(0.14), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.32), lineWidth: 0.75))
+                        .background(.white.opacity(0.16), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.34), lineWidth: 0.75))
                         .lineLimit(1)
                 }
 
@@ -440,7 +459,7 @@ struct OpticalBatteryTile: View {
                     if charge != nil {
                         Text("%")
                             .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.82))
+                            .foregroundStyle(.white.opacity(0.84))
                     }
                 }
 
@@ -451,12 +470,12 @@ struct OpticalBatteryTile: View {
                         let fraction = CGFloat(charge ?? 0) / 100.0
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(Color.white.opacity(0.20))
+                                .fill(Color.white.opacity(0.22))
                             if fraction > 0 {
                                 Capsule()
-                                    .fill(Color.white.opacity(0.92))
+                                    .fill(Color.white.opacity(0.94))
                                     .frame(width: max(10, geo.size.width * fraction))
-                                    .shadow(color: .white.opacity(0.50), radius: 5)
+                                    .shadow(color: .white.opacity(0.52), radius: 5)
                             }
                         }
                     }
@@ -466,9 +485,9 @@ struct OpticalBatteryTile: View {
                         Circle()
                             .fill(snapshot?.captureEnabled == true ? Color.white : Color.white.opacity(0.45))
                             .frame(width: 6, height: 6)
-                        Text(snapshot == nil ? "连接后同步" : (snapshot?.captureEnabled == true ? "锁屏时钟已开启" : "锁屏时钟已关闭"))
+                        Text(clockFooterText)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.78))
+                            .foregroundStyle(.white.opacity(0.80))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
@@ -477,18 +496,27 @@ struct OpticalBatteryTile: View {
             .frame(maxWidth: .infinity, minHeight: 174, alignment: .topLeading)
             .padding(16)
             .opticalTileGlass(radius: 34, palette: palette)
+            .animation(.easeInOut(duration: 0.35), value: charge)
             .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         }
         .buttonStyle(ScalePressButtonStyle())
-        .accessibilityHint("查看锁屏时钟快照详情")
+        .accessibilityHint(L("查看锁屏时钟快照详情", "View lock-screen clock snapshot details", en: isEn))
+    }
+
+    private var clockFooterText: String {
+        guard let snapshot else { return L("连接后同步", "Syncs on connect", en: isEn) }
+        return snapshot.captureEnabled
+            ? L("锁屏时钟已开启", "Lock clock on", en: isEn)
+            : L("锁屏时钟已关闭", "Lock clock off", en: isEn)
     }
 }
 
-/// Scheme 2 Lower Right Optical Card (matching 34pt squircle rounded corners — NOT a capsule!):
+/// Scheme 2 Lower Right Optical Card (matching 34pt squircle rounded corners):
 /// Android notification count + top 3 per-app breakdown inside a frosted inner panel.
 struct OpticalNotificationTile: View {
     let snapshot: RemoteDashboard?
     let onOpenNotifications: () -> Void
+    @Environment(\.appEnglish) private var isEn
 
     private let dotColors: [Color] = [
         Color(red: 0.28, green: 0.90, blue: 0.65),
@@ -505,16 +533,16 @@ struct OpticalNotificationTile: View {
         Button(action: onOpenNotifications) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    Text("安卓通知")
+                    Text(L("安卓通知", "Alerts", en: isEn))
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .foregroundStyle(.white.opacity(0.86))
                     Spacer(minLength: 4)
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(.white.opacity(0.82))
                 }
 
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if let snapshot, snapshot.notificationAccess {
                         Text("\(totalCount)")
                             .font(.system(size: 32, weight: .bold, design: .monospaced))
@@ -522,7 +550,7 @@ struct OpticalNotificationTile: View {
                             .foregroundStyle(.white)
                             .shadow(color: .white.opacity(0.55), radius: 8)
                             .contentTransition(.numericText())
-                        Text("条")
+                        Text(L("条", totalCount == 1 ? "item" : "items", en: isEn))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.82))
                     } else {
@@ -582,12 +610,14 @@ struct OpticalNotificationTile: View {
             .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         }
         .buttonStyle(ScalePressButtonStyle())
-        .accessibilityHint("前往通知页查看全部应用通知汇总")
+        .accessibilityHint(L("前往通知页查看全部应用通知汇总", "Open notifications tab", en: isEn))
     }
 
     private var emptyMessage: String {
-        guard let snapshot else { return "连接后同步" }
-        return snapshot.notificationAccess ? "暂无活动通知" : "安卓未开启同步"
+        guard let snapshot else { return L("连接后同步", "Syncs on connect", en: isEn) }
+        return snapshot.notificationAccess
+            ? L("暂无活动通知", "No active alerts", en: isEn)
+            : L("安卓未开启同步", "Sync disabled", en: isEn)
     }
 }
 
@@ -597,6 +627,7 @@ struct OpticalNotificationsTabView: View {
     @Binding var selectedIndex: Int
     @ObservedObject var dashboard: DashboardStore
     @ObservedObject var presence: DevicePresenceStore
+    @Environment(\.appEnglish) private var isEn
 
     private let dotColors: [Color] = [
         Color(red: 0.28, green: 0.90, blue: 0.65),
@@ -659,11 +690,11 @@ struct OpticalNotificationsTabView: View {
 
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
-                        Text("\(device.name) · 活动通知")
+                        Text("\(device.name) · \(L("活动通知", "Active Alerts", en: isEn))")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.84))
                         Spacer()
-                        Text("\(total) 条")
+                        Text(isEn ? "\(total)" : "\(total) 条")
                             .font(.subheadline.weight(.bold).monospacedDigit())
                             .foregroundStyle(.white)
                     }
@@ -674,7 +705,7 @@ struct OpticalNotificationsTabView: View {
                                 Image(systemName: "bell.slash")
                                     .font(.title2)
                                     .foregroundStyle(.white.opacity(0.55))
-                                Text("当前暂无活动通知")
+                                Text(L("当前暂无活动通知", "No active notifications", en: isEn))
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.white.opacity(0.75))
                             }
@@ -694,7 +725,7 @@ struct OpticalNotificationsTabView: View {
                                             .font(.subheadline.weight(.medium))
                                             .foregroundStyle(.white)
                                         Spacer()
-                                        Text("\(app.count) 条")
+                                        Text(isEn ? "\(app.count)" : "\(app.count) 条")
                                             .font(.caption.weight(.bold).monospacedDigit())
                                             .foregroundStyle(.white)
                                             .padding(.horizontal, 10)
@@ -712,10 +743,13 @@ struct OpticalNotificationsTabView: View {
                             Image(systemName: "bell.badge")
                                 .font(.title2)
                                 .foregroundStyle(.white.opacity(0.70))
-                            Text(snapshot == nil ? "连接安卓设备后将自动同步通知统计" : "安卓端尚未开启通知使用权")
+                            Text(snapshot == nil
+                                 ? L("连接安卓设备后将自动同步通知统计", "Notification counts sync automatically when connected", en: isEn)
+                                 : L("安卓端尚未开启通知使用权", "Notification access not granted on Android", en: isEn))
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.88))
-                            Text("在安卓端开启轻量通知同步并允许通知使用权，下次连接后这里会按应用汇总未读条数。")
+                            Text(L("在安卓端开启轻量通知同步并允许通知使用权，下次连接后这里会按应用汇总未读条数。",
+                                   "Enable Lightweight Notification Sync and grant Notification Access on Android to see per-app counts here.", en: isEn))
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.64))
                                 .fixedSize(horizontal: false, vertical: true)
@@ -726,7 +760,7 @@ struct OpticalNotificationsTabView: View {
                     Divider().overlay(.white.opacity(0.14))
 
                     HStack {
-                        Text(DashboardDate.sync(snapshot))
+                        Text(DashboardDate.sync(snapshot, en: isEn))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.white.opacity(0.60))
                         Spacer()
@@ -736,7 +770,8 @@ struct OpticalNotificationsTabView: View {
                 .padding(20)
                 .opticalHeroGlass(radius: 34)
 
-                Text("统计上次连接时安卓通知栏中仍保留的活动通知条数，应用内已读消息不计入；多设备在首页横拖切换时，此处会自动同步对应手机的通知。")
+                Text(L("统计上次连接时安卓通知栏中仍保留的活动通知条数，应用内已读消息不计入；多设备在首页横拖切换时，此处会自动同步对应手机的通知。",
+                       "Counts reflect active notifications present in the Android shade during your last connection and follow whichever device you select on the Devices tab.", en: isEn))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
@@ -746,10 +781,10 @@ struct OpticalNotificationsTabView: View {
                     Image(systemName: "iphone.slash")
                         .font(.title)
                         .foregroundStyle(.white.opacity(0.65))
-                    Text("尚未配对安卓设备")
+                    Text(L("尚未配对安卓设备", "No Android device paired", en: isEn))
                         .font(.headline)
                         .foregroundStyle(.white)
-                    Text("请回到第一页「设备」完成扫码配对。")
+                    Text(L("请回到第一页「设备」完成扫码配对。", "Switch to the Devices tab to pair by QR code.", en: isEn))
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.72))
                 }
@@ -766,12 +801,23 @@ struct OpticalNotificationsTabView: View {
 struct ClockDetailSheet: View {
     let snapshot: RemoteDashboard?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appEnglish) private var isEn
 
     private var explanation: String {
-        guard let snapshot else { return "首次连接后会同步安卓手机的时区。当前时钟使用 iPhone 本地时间。" }
-        if !snapshot.captureEnabled { return "可在安卓端开启锁屏时钟。未开启时，按上次同步的安卓时区显示时间。" }
-        if snapshot.clockImage == nil { return "已开启锁屏时钟，等待远控期间安卓手机出现可采集的锁屏画面。当前按安卓时区显示时间。" }
-        return "上方是连接时获取的安卓锁屏日期和时间快照。关闭安卓端的锁屏时钟并重新连接，可清除已同步的快照。"
+        guard let snapshot else {
+            return L("首次连接后会同步安卓手机的时区。当前时钟使用 iPhone 本地时间。",
+                     "Your Android phone's timezone syncs on first connection. Showing iPhone local time for now.", en: isEn)
+        }
+        if !snapshot.captureEnabled {
+            return L("可在安卓端开启锁屏时钟。未开启时，按上次同步的安卓时区显示时间。",
+                     "Enable Lock Clock on Android to sync lock-screen clock snapshots. Otherwise the last synced Android timezone is shown.", en: isEn)
+        }
+        if snapshot.clockImage == nil {
+            return L("已开启锁屏时钟，等待远控期间安卓手机出现可采集的锁屏画面。当前按安卓时区显示时间。",
+                     "Lock Clock is enabled and waiting for a readable lock screen during remote control. Showing Android timezone.", en: isEn)
+        }
+        return L("上方是连接时获取的安卓锁屏日期和时间快照。关闭安卓端的锁屏时钟并重新连接，可清除已同步的快照。",
+                 "Snapshot of your Android lock-screen clock captured during connection. Disable Lock Clock on Android and reconnect to clear it.", en: isEn)
     }
 
     var body: some View {
@@ -794,11 +840,11 @@ struct ClockDetailSheet: View {
                 .padding(22)
             }
             .background { DashboardBackdrop() }
-            .navigationTitle("锁屏时钟")
+            .navigationTitle(L("锁屏时钟", "Lock Clock", en: isEn))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L("完成", "Done", en: isEn)) { dismiss() }
                         .tint(.primary)
                 }
             }
@@ -808,19 +854,20 @@ struct ClockDetailSheet: View {
 
 private struct ClockSnapshotPreview: View {
     let snapshot: RemoteDashboard?
+    @Environment(\.appEnglish) private var isEn
 
     var body: some View {
         if let snapshot, snapshot.captureEnabled, let image = snapshot.clockImage {
             VStack(spacing: 6) {
-                Text("锁屏快照")
+                Text(L("锁屏快照", "Lock Snapshot", en: isEn))
                     .font(.caption2.weight(.medium))
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .accessibilityLabel("安卓手机锁屏日期和时间")
+                    .accessibilityLabel(L("安卓手机锁屏日期和时间", "Android lock-screen clock snapshot", en: isEn))
                     .privacySensitive()
                 if let stamp = snapshot.capturedAt {
-                    Text(DashboardDate.text(stamp, zone: snapshot.timeZone, format: "M月d日 HH:mm"))
+                    Text(DashboardDate.text(stamp, zone: snapshot.timeZone, format: isEn ? "MMM d, HH:mm" : "M月d日 HH:mm", en: isEn))
                         .font(.caption2.monospacedDigit())
                 }
             }
@@ -845,10 +892,10 @@ private struct ClockSnapshotPreview: View {
             TimelineView(.everyMinute) { timeline in
                 let zone = snapshot?.timeZone ?? .current
                 VStack(spacing: 6) {
-                    Text(DashboardDate.text(timeline.date, zone: zone, format: "HH:mm"))
+                    Text(DashboardDate.text(timeline.date, zone: zone, format: "HH:mm", en: isEn))
                         .font(.system(size: 40, weight: .medium, design: .monospaced))
                         .tracking(-1.2)
-                    Text(DashboardDate.text(timeline.date, zone: zone, format: "M月d日 EEEE"))
+                    Text(DashboardDate.text(timeline.date, zone: zone, format: isEn ? "EEE, MMM d" : "M月d日 EEEE", en: isEn))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.white.opacity(0.84))
                 }

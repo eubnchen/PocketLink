@@ -16,6 +16,7 @@ struct DeviceListView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appEnglish) private var isEn
 
     @State private var activeTab: MainTab = .devices
     @State private var activeIndex: Int = 0
@@ -99,42 +100,48 @@ struct DeviceListView: View {
                 }
                 activeTab = .devices
             }
+            .preferredColorScheme(settings.themeMode.colorScheme)
+            .environment(\.appEnglish, settings.isEnglish)
         }
         .sheet(isPresented: $showClockDetail) {
             ClockDetailSheet(snapshot: currentDevice.flatMap { dashboard.snapshot(for: $0.id) })
+                .preferredColorScheme(settings.themeMode.colorScheme)
+                .environment(\.appEnglish, settings.isEnglish)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .alert("重命名设备", isPresented: Binding(
+        .alert(L("重命名设备", "Rename Device", en: isEn), isPresented: Binding(
             get: { renamingDevice != nil },
             set: { if !$0 { renamingDevice = nil } }
         )) {
-            TextField("设备名称", text: $renameDraft)
-            Button("取消", role: .cancel) { renamingDevice = nil }
-            Button("保存") {
+            TextField(L("设备名称", "Device Name", en: isEn), text: $renameDraft)
+            Button(L("取消", "Cancel", en: isEn), role: .cancel) { renamingDevice = nil }
+            Button(L("保存", "Save", en: isEn)) {
                 if let target = renamingDevice {
                     store.rename(id: target.id, newName: renameDraft)
                 }
                 renamingDevice = nil
             }
         }
-        .confirmationDialog("删除配对", isPresented: Binding(
+        .confirmationDialog(L("删除配对", "Remove Pairing", en: isEn), isPresented: Binding(
             get: { removingDevice != nil },
             set: { if !$0 { removingDevice = nil } }
         ), titleVisibility: .visible, presenting: removingDevice) { device in
-            Button("删除配对", role: .destructive) {
+            Button(L("删除配对", "Remove Pairing", en: isEn), role: .destructive) {
                 store.remove(id: device.id)
                 clampActiveIndex()
             }
-            Button("取消", role: .cancel) {}
+            Button(L("取消", "Cancel", en: isEn), role: .cancel) {}
         } message: { device in
-            Text("删除「\(device.name)」后，需要重新扫码才能连接。")
+            Text(L("删除「\(device.name)」后，需要重新扫码才能连接。",
+                   "After removing \"\(device.name)\", you will need to scan its QR code again to connect.", en: isEn))
         }
         .fullScreenCover(item: $launch) { request in
             RemoteControlView(device: request.device, settings: settings, checkLock: request.checkLock) {
                 presence.markOnline(request.device.id)
                 launch = nil
             }
+            .environment(\.appEnglish, settings.isEnglish)
         }
     }
 
@@ -158,7 +165,7 @@ struct DeviceListView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "plus")
                             .font(.system(size: 13, weight: .bold))
-                        Text("扫码配对")
+                        Text(L("扫码配对", "Scan QR", en: isEn))
                             .font(.system(size: 13, weight: .semibold))
                     }
                     .foregroundStyle(.primary)
@@ -167,10 +174,10 @@ struct DeviceListView: View {
                     .liquidGlassCapsule()
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("扫码配对新设备")
+                .accessibilityLabel(L("扫码配对新设备", "Scan QR to pair new device", en: isEn))
 
             case .notifications:
-                Text("通知")
+                Text(L("通知", "Alerts", en: isEn))
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .tracking(-0.6)
                     .foregroundStyle(.primary)
@@ -187,13 +194,13 @@ struct DeviceListView: View {
                 }
 
             case .settings:
-                Text("设置")
+                Text(L("设置", "Settings", en: isEn))
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .tracking(-0.6)
                     .foregroundStyle(.primary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.6.0"))
+                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.0"))
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -233,7 +240,6 @@ struct DeviceListView: View {
                 if let device = currentDevice {
                     deviceCarouselSection
 
-                    // Scheme 2 Lower Twin Optical Cards — matching 34pt squircle rounded corners!
                     let snapshot = dashboard.snapshot(for: device.id)
                     let tileLayout = textSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(spacing: 14))
@@ -370,7 +376,7 @@ struct DeviceListView: View {
                                 .frame(width: isSelected ? 22 : 7, height: 6)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("切换到第 \(idx + 1) 台设备")
+                        .accessibilityLabel(L("切换到第 \(idx + 1) 台设备", "Switch to device \(idx + 1)", en: isEn))
                     }
                 }
                 .animation(.spring(response: 0.32, dampingFraction: 0.80), value: clampedIndex)
@@ -382,9 +388,9 @@ struct DeviceListView: View {
 
     private var liquidBottomDock: some View {
         HStack(spacing: 6) {
-            dockButton(tab: .devices, symbol: "iphone", label: "设备", showDot: false)
-            dockButton(tab: .notifications, symbol: "bell", label: "通知", showDot: anyUnreadNotifications)
-            dockButton(tab: .settings, symbol: "gearshape", label: "设置", showDot: false)
+            dockButton(tab: .devices, symbol: "iphone", label: L("设备", "Devices", en: isEn), showDot: false)
+            dockButton(tab: .notifications, symbol: "bell", label: L("通知", "Alerts", en: isEn), showDot: anyUnreadNotifications)
+            dockButton(tab: .settings, symbol: "gearshape", label: L("设置", "Settings", en: isEn), showDot: false)
         }
         .padding(6)
         .liquidGlassDock()
@@ -456,37 +462,37 @@ struct DeviceListView: View {
     private func deviceMenu(_ device: PairedDevice) -> some View {
         if settings.needsProtectionReview {
             Button { switchTab(.settings) } label: {
-                Label("调整旧版连接保护", systemImage: "gearshape")
+                Label(L("调整旧版连接保护", "Review Legacy Protection", en: isEn), systemImage: "gearshape")
             }
         } else {
             Button { start(device, checkLock: true) } label: {
-                Label("锁屏时验证并唤醒", systemImage: "lock")
+                Label(L("锁屏时验证并唤醒", "Verify & Wake When Locked", en: isEn), systemImage: "lock")
             }
             Button { start(device, checkLock: false) } label: {
-                Label("仅连接，不自动唤醒", systemImage: "play.fill")
+                Label(L("仅连接，不自动唤醒", "Connect Without Auto-Wake", en: isEn), systemImage: "play.fill")
             }
         }
         Button {
             showClockDetail = true
         } label: {
-            Label("查看锁屏时钟快照", systemImage: "clock")
+            Label(L("查看锁屏时钟快照", "Lock Clock Snapshot", en: isEn), systemImage: "clock")
         }
         Button {
             renameDraft = device.name
             renamingDevice = device
         } label: {
-            Label("重命名设备", systemImage: "pencil")
+            Label(L("重命名设备", "Rename Device", en: isEn), systemImage: "pencil")
         }
         Button {
             showScanner = true
         } label: {
-            Label("重新扫码更新密钥", systemImage: "qrcode.viewfinder")
+            Label(L("重新扫码更新密钥", "Rescan QR to Update Key", en: isEn), systemImage: "qrcode.viewfinder")
         }
         Divider()
         Button(role: .destructive) {
             removingDevice = device
         } label: {
-            Label("删除配对", systemImage: "trash")
+            Label(L("删除配对", "Remove Pairing", en: isEn), systemImage: "trash")
         }
     }
 
@@ -501,10 +507,11 @@ struct DeviceListView: View {
                         .background(.white.opacity(0.14), in: Circle())
                         .overlay(Circle().strokeBorder(.white.opacity(0.38), lineWidth: 1))
                     Spacer(minLength: 28)
-                    Text("欢迎使用 PocketLink")
+                    Text(L("欢迎使用 PocketLink", "Welcome to PocketLink", en: isEn))
                         .font(.title2.bold())
                         .foregroundStyle(.white)
-                    Text("免账号、端到端加密、不占系统 VPN 的手机远控")
+                    Text(L("免账号、端到端加密、不占系统 VPN 的手机远控",
+                           "Account-free, end-to-end encrypted remote control without using iOS VPN", en: isEn))
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.80))
                 }
@@ -512,9 +519,12 @@ struct DeviceListView: View {
                 Divider().overlay(.white.opacity(0.16))
 
                 VStack(alignment: .leading, spacing: 14) {
-                    welcomeStep("1", "在安卓手机打开 PocketLink 完成 4 步初始化引导")
-                    welcomeStep("2", "点击下方「扫码配对」扫描安卓端首页二维码")
-                    welcomeStep("3", "点击设备卡片即可随时唤醒并流畅操控")
+                    welcomeStep("1", L("在安卓手机打开 PocketLink 完成 4 步初始化引导",
+                                       "Open PocketLink on Android and complete the 4-step setup wizard", en: isEn))
+                    welcomeStep("2", L("点击下方「扫码配对」扫描安卓端首页二维码",
+                                       "Tap Scan QR below and scan the QR code on Android", en: isEn))
+                    welcomeStep("3", L("点击设备卡片即可随时唤醒并流畅操控",
+                                       "Tap the device card anytime to wake and control smoothly", en: isEn))
                 }
             }
             .padding(22)
@@ -523,11 +533,11 @@ struct DeviceListView: View {
             Button {
                 showScanner = true
             } label: {
-                Label("扫码配对安卓手机", systemImage: "qrcode.viewfinder")
+                Label(L("扫码配对安卓手机", "Scan QR to Pair Android", en: isEn), systemImage: "qrcode.viewfinder")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 54)
-                    .opticalTileGlass(radius: 26, palette: .emerald)
+                    .opticalTileGlass(radius: 26, palette: .batteryHigh)
             }
             .buttonStyle(.plain)
         }

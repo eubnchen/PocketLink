@@ -28,10 +28,10 @@ private val LiquidLight = lightColorScheme(
     secondaryContainer = Color(0xFFD5F7E8), onSecondaryContainer = Color(0xFF09422C),
     tertiary = Color(0xFFD97706), error = Color(0xFFE0314B),
     background = Color(0xFFE9EEF4), onBackground = Color(0xFF101622),
-    surface = Color(0xE0FFFFFF), onSurface = Color(0xFF101622),
-    surfaceContainerHigh = Color(0xF2FFFFFF),
-    surfaceVariant = Color(0xCCE3ECF6), onSurfaceVariant = Color(0xFF4F5D73),
-    outline = Color(0xFF7B8AA3), outlineVariant = Color(0x99FFFFFF)
+    surface = Color(0xE8FFFFFF), onSurface = Color(0xFF101622),
+    surfaceContainerHigh = Color(0xF4FFFFFF),
+    surfaceVariant = Color(0xD4E3ECF6), onSurfaceVariant = Color(0xFF4F5D73),
+    outline = Color(0xFF7B8AA3), outlineVariant = Color(0xA6FFFFFF)
 )
 
 private val LiquidDark = darkColorScheme(
@@ -40,16 +40,24 @@ private val LiquidDark = darkColorScheme(
     secondaryContainer = Color(0xFF143C30), onSecondaryContainer = Color(0xFFC8FBE6),
     tertiary = Color(0xFFFFB24D), error = Color(0xFFFF6678),
     background = Color(0xFF080B12), onBackground = Color(0xFFF2F6FF),
-    surface = Color(0xCC131B2B), onSurface = Color(0xFFF2F6FF),
-    surfaceContainerHigh = Color(0xE01A2438),
-    surfaceVariant = Color(0xB81E2A40), onSurfaceVariant = Color(0xFFA2B1C8),
-    outline = Color(0xFF5D6E8A), outlineVariant = Color(0x40FFFFFF)
+    surface = Color(0xD4141C2C), onSurface = Color(0xFFF2F6FF),
+    surfaceContainerHigh = Color(0xE61A2438),
+    surfaceVariant = Color(0xC21E2A40), onSurfaceVariant = Color(0xFFA2B1C8),
+    outline = Color(0xFF5D6E8A), outlineVariant = Color(0x45FFFFFF)
 )
 
 @Composable
 @Suppress("DEPRECATION")
-internal fun PocketTheme(content: @Composable () -> Unit) {
-    val night = isSystemInDarkTheme()
+internal fun PocketTheme(
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    content: @Composable () -> Unit
+) {
+    val systemDark = isSystemInDarkTheme()
+    val night = when (themeMode) {
+        AppThemeMode.SYSTEM -> systemDark
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
     val scheme = if (night) LiquidDark else LiquidLight
     val view = LocalView.current
     SideEffect {
@@ -68,51 +76,72 @@ internal fun PocketTheme(content: @Composable () -> Unit) {
             Modifier.fillMaxSize().background(scheme.background).drawWithCache {
                 val w = size.width
                 val h = size.height
-                val baseGrad = Brush.linearGradient(
+                val baseColor = if (night) Color(0xFF080B12) else Color(0xFFE9EEF4)
+                val upperSpine = Brush.radialGradient(
                     colors = if (night) {
-                        listOf(Color(0xFF080B12), Color(0xFF0D1422), Color(0xFF080B12))
+                        listOf(
+                            Color(0xFF38A8F2).copy(alpha = 0.36f),
+                            Color(0xFF7458F2).copy(alpha = 0.20f),
+                            Color.Transparent
+                        )
                     } else {
-                        listOf(Color(0xFFE9EEF4), Color(0xFFE4ECF4), Color(0xFFEDF2F7))
+                        listOf(
+                            Color(0xFF0D1421).copy(alpha = 0.62f),
+                            Color(0xFF173854).copy(alpha = 0.38f),
+                            Color.Transparent
+                        )
                     },
-                    start = Offset.Zero,
-                    end = Offset(w, h)
+                    center = Offset(w * 0.48f, h * 0.26f),
+                    radius = w * 0.62f
                 )
-                val cyanBloom = Brush.radialGradient(
+                val lowerSpine = Brush.radialGradient(
+                    colors = if (night) {
+                        listOf(
+                            Color(0xFF22D4A0).copy(alpha = 0.28f),
+                            Color(0xFFE86CA0).copy(alpha = 0.16f),
+                            Color.Transparent
+                        )
+                    } else {
+                        listOf(
+                            Color(0xFF0A111C).copy(alpha = 0.66f),
+                            Color(0xFF2284A8).copy(alpha = 0.32f),
+                            Color.Transparent
+                        )
+                    },
+                    center = Offset(w * 0.52f, h * 0.66f),
+                    radius = w * 0.64f
+                )
+                val leftCyanGlow = Brush.radialGradient(
                     colors = listOf(
-                        (if (night) Color(0xFF38A4F2) else Color(0xFF34B8DC))
-                            .copy(alpha = if (night) 0.28f else 0.28f),
+                        Color(0xFF44C4EA).copy(alpha = if (night) 0.18f else 0.36f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.36f, h * 0.24f),
-                    radius = w * 0.86f
+                    center = Offset(w * 0.22f, h * 0.44f),
+                    radius = w * 0.52f
                 )
-                val indigoBloom = Brush.radialGradient(
+                val rightVioletGlow = Brush.radialGradient(
                     colors = listOf(
-                        (if (night) Color(0xFF7058F5) else Color(0xFF7E6CD4))
-                            .copy(alpha = if (night) 0.22f else 0.20f),
+                        Color(0xFFA07EE6).copy(alpha = if (night) 0.18f else 0.26f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.78f, h * 0.42f),
-                    radius = w * 0.82f
-                )
-                val mintBloom = Brush.radialGradient(
-                    colors = listOf(
-                        (if (night) Color(0xFF22D4A0) else Color(0xFF18364A))
-                            .copy(alpha = if (night) 0.20f else 0.14f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.48f, h * 0.68f),
-                    radius = w * 0.88f
+                    center = Offset(w * 0.80f, h * 0.40f),
+                    radius = w * 0.48f
                 )
                 onDrawBehind {
-                    drawRect(baseGrad)
-                    drawRect(cyanBloom)
-                    drawRect(indigoBloom)
-                    drawRect(mintBloom)
+                    drawRect(baseColor)
+                    drawRect(upperSpine)
+                    drawRect(lowerSpine)
+                    drawRect(leftCyanGlow)
+                    drawRect(rightVioletGlow)
                 }
             }
         ) {
-            CompositionLocalProvider(LocalContentColor provides scheme.onBackground) { content() }
+            CompositionLocalProvider(
+                LocalContentColor provides scheme.onBackground,
+                LocalIsDarkTheme provides night
+            ) {
+                content()
+            }
         }
     }
 }

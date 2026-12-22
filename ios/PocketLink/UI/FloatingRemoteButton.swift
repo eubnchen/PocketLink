@@ -16,6 +16,7 @@ struct FloatingRemoteButton: View {
     @AppStorage("pl_seen_floating_gestures_v4") private var seenHint = false
     @AppStorage("pl_ball_trailing") private var trailing = true
     @AppStorage("pl_ball_height_fraction") private var heightFraction = 0.62
+    @Environment(\.appEnglish) private var isEn
     @State private var showHint = false
     @State private var translation = CGSize.zero
     @State private var moving = false
@@ -98,7 +99,8 @@ struct FloatingRemoteButton: View {
                 }
                 .overlay(alignment: trailing ? .trailing : .leading) {
                     if showHint {
-                        Text("单击回桌面 · 双击多任务\n上拉打开菜单 · 长按后拖动")
+                        Text(L("单击回桌面 · 双击多任务\n上拉打开菜单 · 长按后拖动",
+                               "Tap: Home · Double-tap: Recents\nPull up: Panel · Hold & drag: Move", en: isEn))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.leading)

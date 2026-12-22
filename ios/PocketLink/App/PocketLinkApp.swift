@@ -8,6 +8,8 @@ struct PocketLinkApp: App {
     var body: some Scene {
         WindowGroup {
             DeviceListView(store: deviceStore, settings: settingsStore)
+                .preferredColorScheme(settingsStore.themeMode.colorScheme)
+                .environment(\.appEnglish, settingsStore.isEnglish)
         }
     }
 }

@@ -13,9 +13,10 @@ enum DashboardInk {
 }
 
 enum OpticalTilePalette {
-    case emerald
+    case batteryHigh
+    case batteryMid
+    case batteryLow
     case cobalt
-    case amber
     case slate
 }
 
@@ -238,17 +239,49 @@ private struct OpticalTileGlassModifier: ViewModifier {
     @ViewBuilder
     private func paletteGradient(in shape: RoundedRectangle) -> some View {
         switch palette {
-        case .emerald:
+        case .batteryHigh:
             ZStack {
-                shape.fill(Color(red: 0.10, green: 0.21, blue: 0.26).opacity(0.72))
+                shape.fill(Color(red: 0.08, green: 0.22, blue: 0.26).opacity(0.76))
                 shape.fill(
                     RadialGradient(
                         colors: [
-                            Color(red: 0.18, green: 0.86, blue: 0.62).opacity(0.84),
-                            Color(red: 0.20, green: 0.65, blue: 0.64).opacity(0.54),
-                            Color(red: 0.10, green: 0.20, blue: 0.26).opacity(0.45)
+                            Color(red: 0.14, green: 0.88, blue: 0.60).opacity(0.88),
+                            Color(red: 0.16, green: 0.66, blue: 0.62).opacity(0.56),
+                            Color(red: 0.08, green: 0.20, blue: 0.25).opacity(0.45)
                         ],
                         center: UnitPoint(x: 0.50, y: 0.06),
+                        startRadius: 6,
+                        endRadius: 190
+                    )
+                )
+            }
+        case .batteryMid:
+            ZStack {
+                shape.fill(Color(red: 0.30, green: 0.18, blue: 0.10).opacity(0.78))
+                shape.fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 1.00, green: 0.72, blue: 0.22).opacity(0.92),
+                            Color(red: 0.90, green: 0.48, blue: 0.18).opacity(0.68),
+                            Color(red: 0.34, green: 0.19, blue: 0.11).opacity(0.50)
+                        ],
+                        center: UnitPoint(x: 0.50, y: 0.08),
+                        startRadius: 6,
+                        endRadius: 190
+                    )
+                )
+            }
+        case .batteryLow:
+            ZStack {
+                shape.fill(Color(red: 0.30, green: 0.09, blue: 0.15).opacity(0.82))
+                shape.fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 1.00, green: 0.32, blue: 0.40).opacity(0.94),
+                            Color(red: 0.82, green: 0.18, blue: 0.32).opacity(0.74),
+                            Color(red: 0.32, green: 0.10, blue: 0.16).opacity(0.55)
+                        ],
+                        center: UnitPoint(x: 0.50, y: 0.10),
                         startRadius: 6,
                         endRadius: 190
                     )
@@ -270,30 +303,14 @@ private struct OpticalTileGlassModifier: ViewModifier {
                     )
                 )
             }
-        case .amber:
-            ZStack {
-                shape.fill(Color(red: 0.34, green: 0.18, blue: 0.16).opacity(0.74))
-                shape.fill(
-                    RadialGradient(
-                        colors: [
-                            Color(red: 1.00, green: 0.64, blue: 0.26).opacity(0.88),
-                            Color(red: 0.86, green: 0.44, blue: 0.34).opacity(0.68),
-                            Color(red: 0.52, green: 0.30, blue: 0.28).opacity(0.55)
-                        ],
-                        center: UnitPoint(x: 0.50, y: 0.92),
-                        startRadius: 6,
-                        endRadius: 190
-                    )
-                )
-            }
         case .slate:
             ZStack {
-                shape.fill(Color(red: 0.16, green: 0.20, blue: 0.27).opacity(0.74))
+                shape.fill(Color(red: 0.16, green: 0.20, blue: 0.27).opacity(0.76))
                 shape.fill(
                     RadialGradient(
                         colors: [
-                            Color(red: 0.36, green: 0.44, blue: 0.54).opacity(0.65),
-                            Color(red: 0.18, green: 0.23, blue: 0.30).opacity(0.52)
+                            Color(red: 0.38, green: 0.46, blue: 0.58).opacity(0.66),
+                            Color(red: 0.18, green: 0.23, blue: 0.30).opacity(0.54)
                         ],
                         center: UnitPoint(x: 0.50, y: 0.12),
                         startRadius: 6,

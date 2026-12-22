@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -151,6 +152,8 @@ fun PocketLinkRootScreen(
     var activationReady by remember { mutableStateOf(false) }
     var activeBackendName by remember { mutableStateOf("未激活") }
     var notifSyncEnabled by remember { mutableStateOf(configStore.isNotificationSyncEnabled()) }
+    var themeMode by remember { mutableStateOf(AppThemeMode.fromKey(configStore.getThemeMode())) }
+    var languageMode by remember { mutableStateOf(AppLanguageMode.fromKey(configStore.getLanguageMode())) }
     val serviceState by HostServiceController.state.collectAsState()
 
     fun refreshDeviceStatus() {
@@ -177,7 +180,8 @@ fun PocketLinkRootScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    PocketTheme {
+    PocketTheme(themeMode = themeMode) {
+        CompositionLocalProvider(LocalAppEnglish provides languageMode.resolvesToEnglish()) {
         when (route) {
             RootRoute.ONBOARDING -> OnboardingWizardScreen(
                 startStep = wizardStartStep,
@@ -247,6 +251,16 @@ fun PocketLinkRootScreen(
                 autoUnlockVault = autoUnlockVault,
                 identity = identity,
                 notifSyncEnabled = notifSyncEnabled,
+                themeMode = themeMode,
+                languageMode = languageMode,
+                onThemeModeChange = { next ->
+                    themeMode = next
+                    configStore.setThemeMode(next.key)
+                },
+                onLanguageModeChange = { next ->
+                    languageMode = next
+                    configStore.setLanguageMode(next.key)
+                },
                 onBack = { route = RootRoute.HOME },
                 onSaved = { updated, newNotif ->
                     val reconnect = identity.signalingUrl != updated.signalingUrl ||
@@ -265,6 +279,7 @@ fun PocketLinkRootScreen(
                     route = RootRoute.ONBOARDING
                 }
             )
+        }
         }
     }
 }
@@ -304,9 +319,10 @@ internal fun PairingQrBottomSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("iPhone 面对面扫码配对", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text(tr("iPhone 面对面扫码配对", "Pair iPhone via QR Code"), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Text(
-                text = "请用 iPhone 的 PocketLink 扫码。修改网址或口令后，已配对的 iPhone 也要重新扫。",
+                text = tr("请用 iPhone 的 PocketLink 扫码。修改网址或口令后，已配对的 iPhone 也要重新扫。",
+                    "Scan this code with PocketLink on iPhone. Rescan if you change the Worker URL or passcode."),
                 fontSize = 13.sp,
                 color = TextSecondary,
                 textAlign = TextAlign.Center
@@ -338,14 +354,14 @@ internal fun PairingQrBottomSheet(
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (copiedHint) "已复制链接" else "复制配对链接")
+                        Text(if (copiedHint) tr("已复制链接", "Copied URI") else tr("复制配对链接", "Copy Pairing URI"))
                     }
                     TextButton(onClick = { showResetConfirm = true }) {
-                        Text("重置密钥", color = AccentRed)
+                        Text(tr("重置密钥", "Reset Key"), color = AccentRed)
                     }
                 }
             } else {
-                Text("尚未填写信令服务地址，请先在设置中完成配置。", color = AccentAmber, fontSize = 13.sp)
+                Text(tr("尚未填写信令服务地址，请先在设置中完成配置。", "Signaling Worker URL not set yet. Configure it in Settings first."), color = AccentAmber, fontSize = 13.sp)
             }
         }
     }
@@ -353,18 +369,18 @@ internal fun PairingQrBottomSheet(
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            title = { Text("重置配对密钥？") },
-            text = { Text("重置后已配对的 iPhone 会立刻断开，需要重新扫码才能连接。") },
+            title = { Text(tr("重置配对密钥？", "Reset Pairing Key?")) },
+            text = { Text(tr("重置后已配对的 iPhone 会立刻断开，需要重新扫码才能连接。", "Paired iPhones will disconnect immediately and must rescan the QR code.")) },
             confirmButton = {
                 TextButton(onClick = {
                     showResetConfirm = false
                     onResetPairing()
                 }) {
-                    Text("确认重置", color = AccentRed)
+                    Text(tr("确认重置", "Reset"), color = AccentRed)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+                TextButton(onClick = { showResetConfirm = false }) { Text(tr("取消", "Cancel")) }
             }
         )
     }
@@ -1130,11 +1146,16 @@ private fun SettingsPageScreen(
     autoUnlockVault: AutoUnlockVault,
     identity: HostIdentity,
     notifSyncEnabled: Boolean,
+    themeMode: AppThemeMode,
+    languageMode: AppLanguageMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onLanguageModeChange: (AppLanguageMode) -> Unit,
     onBack: () -> Unit,
     onSaved: (HostIdentity, Boolean) -> Unit,
     onResetPairing: () -> Unit,
     onReopenWizard: () -> Unit
 ) {
+    val isEn = LocalAppEnglish.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val worker = remember(identity.deviceId) { WorkerDraft(identity) }
@@ -1158,11 +1179,11 @@ private fun SettingsPageScreen(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                title = { Text("设置", fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                title = { Text(tr("设置", "Settings"), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.Close, contentDescription = "返回")
+                        Icon(Icons.Default.Close, contentDescription = tr("返回", "Back"))
                     }
                 }
             )
@@ -1177,10 +1198,41 @@ private fun SettingsPageScreen(
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Section A: Appearance & Language (Instant live switching)
+            Surface(
+                color = CardBg,
+                shape = RoundedCornerShape(28.dp),
+                border = BorderStroke(1.dp, BorderColor)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SettingHeading("00", tr("外观与语言", "Appearance & Language"))
+                    Text(tr("深浅色主题", "Theme"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = themeMode == mode,
+                                onClick = { onThemeModeChange(mode) },
+                                label = { Text(mode.label(isEn)) }
+                            )
+                        }
+                    }
+                    Text(tr("界面语言", "Language"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppLanguageMode.entries.forEach { lang ->
+                            FilterChip(
+                                selected = languageMode == lang,
+                                onClick = { onLanguageModeChange(lang) },
+                                label = { Text(lang.label(isEn)) }
+                            )
+                        }
+                    }
+                }
+            }
+
             // Section 0: Auto-Unlock (Local Encrypted Credential for iPhone Face ID Unlock)
             Surface(
                 color = CardBg,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 border = BorderStroke(1.dp, if (autoUnlockStatus.ready) AccentGreen.copy(alpha = .45f) else BorderColor),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1211,12 +1263,12 @@ private fun SettingsPageScreen(
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("自动解锁", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextPrimary)
+                        Text(tr("自动解锁", "Auto-Unlock"), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextPrimary)
                         Text(
                             text = when {
-                                autoUnlockStatus.ready -> "锁屏时可通过 iPhone 面容 ID 远程解锁"
-                                autoUnlockStatus.hasPin -> "已保存本机密码，当前处于关闭状态"
-                                else -> "存入本机锁屏密码，支持 iPhone 面容 ID 异地解锁"
+                                autoUnlockStatus.ready -> tr("锁屏时可通过 iPhone 面容 ID 远程解锁", "Unlock remotely via iPhone Face ID when locked")
+                                autoUnlockStatus.hasPin -> tr("已保存本机密码，当前处于关闭状态", "PIN stored locally, currently disabled")
+                                else -> tr("存入本机锁屏密码，支持 iPhone 面容 ID 异地解锁", "Store lock PIN locally for iPhone Face ID unlock")
                             },
                             fontSize = 12.sp,
                             color = TextSecondary
@@ -1224,9 +1276,9 @@ private fun SettingsPageScreen(
                     }
                     Text(
                         text = when {
-                            autoUnlockStatus.ready -> "就绪"
-                            autoUnlockStatus.hasPin -> "已关闭"
-                            else -> "未设置"
+                            autoUnlockStatus.ready -> tr("就绪", "Ready")
+                            autoUnlockStatus.hasPin -> tr("已关闭", "Off")
+                            else -> tr("未设置", "Not Set")
                         },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1239,16 +1291,16 @@ private fun SettingsPageScreen(
             // Section 1: Connection
             Surface(
                 color = CardBg,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 border = BorderStroke(1.dp, BorderColor)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingHeading("01", "连接与设备")
+                    SettingHeading("01", tr("连接与设备", "Connection & Device"))
                     WorkerFields(worker)
                     OutlinedTextField(
                         value = deviceName,
                         onValueChange = { deviceName = it },
-                        label = { Text("在 iPhone 上显示的设备名") },
+                        label = { Text(tr("在 iPhone 上显示的设备名", "Device name shown on iPhone")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1260,7 +1312,7 @@ private fun SettingsPageScreen(
                         enabled = !worker.checking,
                         shape = RoundedCornerShape(999.dp)
                     ) {
-                        Text(if (worker.checking && !saving) "验证中…" else "测试网址和口令")
+                        Text(if (worker.checking && !saving) tr("验证中…", "Testing…") else tr("测试网址和口令", "Test URL & Passcode"))
                     }
                     if (!saving && statusTip.isNotEmpty()) {
                         Text(statusTip, fontSize = 13.sp, color = if (worker.error == null) AccentGreen else AccentRed)
@@ -1271,22 +1323,27 @@ private fun SettingsPageScreen(
             // Section 2: Simple One-Tap Quality Preset
             Surface(
                 color = CardBg,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 border = BorderStroke(1.dp, BorderColor)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingHeading("02", "默认远控画质")
+                    SettingHeading("02", tr("默认远控画质", "Default Video Quality"))
+                    val enLabels = listOf("Saver", "Balanced", "HD", "Ultra")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         QUALITY_PRESETS.forEachIndexed { idx, preset ->
                             FilterChip(
                                 selected = selectedPresetIdx == idx,
                                 onClick = { selectedPresetIdx = idx },
-                                label = { Text(preset.label) }
+                                label = { Text(if (isEn) enLabels.getOrElse(idx) { preset.label } else preset.label) }
                             )
                         }
                     }
                     Text(
-                        text = "当前参数：${QUALITY_PRESETS[selectedPresetIdx].summary}（iPhone 远控时也可随时切换）",
+                        text = if (isEn) {
+                            "Profile: ${QUALITY_PRESETS[selectedPresetIdx].summary} (adjustable from iPhone anytime)"
+                        } else {
+                            "当前参数：${QUALITY_PRESETS[selectedPresetIdx].summary}（iPhone 远控时也可随时切换）"
+                        },
                         fontSize = 12.sp,
                         color = TextSecondary
                     )
@@ -1296,13 +1353,17 @@ private fun SettingsPageScreen(
             // Section 3: Activation & Maintenance
             Surface(
                 color = CardBg,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 border = BorderStroke(1.dp, BorderColor)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingHeading("03", "激活方式与维护")
+                    SettingHeading("03", tr("激活方式与维护", "Activation & Maintenance"))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("auto" to "自动", "shizuku" to "Shizuku", "wireless_adb" to "无线调试").forEach { (id, label) ->
+                        listOf(
+                            "auto" to tr("自动", "Auto"),
+                            "shizuku" to "Shizuku",
+                            "wireless_adb" to tr("无线调试", "Wireless ADB")
+                        ).forEach { (id, label) ->
                             FilterChip(
                                 selected = preferredBackend == id,
                                 onClick = { preferredBackend = id },
@@ -1317,8 +1378,8 @@ private fun SettingsPageScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("轻量通知同步", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("连接时向 iPhone 同步通知历史", fontSize = 12.sp, color = TextSecondary)
+                            Text(tr("轻量通知同步", "Notification Sync"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(tr("连接时向 iPhone 同步通知历史", "Sync active notifications to iPhone"), fontSize = 12.sp, color = TextSecondary)
                         }
                         Switch(checked = notifSync, onCheckedChange = { notifSync = it })
                     }
@@ -1330,7 +1391,7 @@ private fun SettingsPageScreen(
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("重新运行引导")
+                            Text(tr("重新运行引导", "Setup Wizard"))
                         }
                         OutlinedButton(
                             onClick = { showResetConfirm = true },
@@ -1338,7 +1399,7 @@ private fun SettingsPageScreen(
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("重置配对密钥", color = AccentRed)
+                            Text(tr("重置配对密钥", "Reset Key"), color = AccentRed)
                         }
                     }
                 }
@@ -1363,7 +1424,12 @@ private fun SettingsPageScreen(
                         activationManager.setPreferredMode(preferredBackend)
                         configStore.setPreferredBackend(preferredBackend)
                         onSaved(configStore.loadOrCreateIdentity(), notifSync)
-                        worker.hint = if (changed) "已保存。请回主页打开配对码，用 iPhone 重新扫码。" else "设置已保存"
+                        worker.hint = if (changed) {
+                            if (isEn) "Saved. Open the pairing QR on Home and rescan from iPhone."
+                            else "已保存。请回主页打开配对码，用 iPhone 重新扫码。"
+                        } else {
+                            if (isEn) "Settings saved" else "设置已保存"
+                        }
                         Toast.makeText(context, worker.hint, Toast.LENGTH_LONG).show()
                     }
                 },
@@ -1373,7 +1439,11 @@ private fun SettingsPageScreen(
                     .fillMaxWidth()
                     .height(50.dp)
             ) {
-                Text(if (saving && worker.checking) "验证中…" else "验证并保存设置", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (saving && worker.checking) tr("验证中…", "Verifying…") else tr("验证并保存设置", "Verify & Save"),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             if (saving && statusTip.isNotEmpty()) {
@@ -1402,19 +1472,23 @@ private fun SettingsPageScreen(
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            title = { Text("重置配对密钥？") },
-            text = { Text("重置后旧 iPhone 将立刻无法连接，需重新扫码。") },
+            title = { Text(tr("重置配对密钥？", "Reset Pairing Key?")) },
+            text = { Text(tr("重置后旧 iPhone 将立刻无法连接，需重新扫码。", "Existing paired iPhones will disconnect immediately and need to rescan.")) },
             confirmButton = {
                 TextButton(onClick = {
                     showResetConfirm = false
                     onResetPairing()
-                    Toast.makeText(context, "配对密钥已重置，请让 iPhone 重新扫码", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        context,
+                        if (isEn) "Pairing key reset. Rescan from iPhone." else "配对密钥已重置，请让 iPhone 重新扫码",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }) {
-                    Text("确认重置", color = AccentRed)
+                    Text(tr("确认重置", "Reset"), color = AccentRed)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+                TextButton(onClick = { showResetConfirm = false }) { Text(tr("取消", "Cancel")) }
             }
         )
     }
@@ -1442,7 +1516,7 @@ private fun AutoUnlockSettingsSheet(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("自动解锁", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(tr("自动解锁", "Auto-Unlock"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
 
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -1458,9 +1532,10 @@ private fun AutoUnlockSettingsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("自动解锁", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(tr("自动解锁", "Auto-Unlock"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = if (status.ready) "已就绪 · 锁屏时由 iPhone 面容 ID 触发" else "开启后可远程解锁锁屏手机",
+                                text = if (status.ready) tr("已就绪 · 锁屏时由 iPhone 面容 ID 触发", "Ready · Triggered by iPhone Face ID when locked")
+                                else tr("开启后可远程解锁锁屏手机", "Enable to unlock remotely when locked"),
                                 fontSize = 12.sp,
                                 color = TextSecondary
                             )
@@ -1493,9 +1568,10 @@ private fun AutoUnlockSettingsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text("解锁时熄灭本机屏幕", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(tr("解锁时熄灭本机屏幕", "Stealth Screen-Off Unlock"), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             Text(
-                                text = "熄灭物理背光后再自动输入，旁人看不到按键痕迹；若部分系统不支持可关闭恢复常规亮屏解锁",
+                                text = tr("熄灭物理背光后再自动输入，旁人看不到按键痕迹；若部分系统不支持可关闭恢复常规亮屏解锁",
+                                    "Turns off physical display during unlock so PIN taps aren't visible; turn off if unsupported by your ROM."),
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp,
                                 color = TextSecondary
@@ -1524,7 +1600,7 @@ private fun AutoUnlockSettingsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = if (status.hasPin) "更新锁屏密码" else "设置锁屏密码",
+                            text = if (status.hasPin) tr("更新锁屏密码", "Update Lock PIN") else tr("设置锁屏密码", "Set Lock PIN"),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -1534,7 +1610,8 @@ private fun AutoUnlockSettingsSheet(
             }
 
             Text(
-                text = "锁屏密码仅通过 Android Keystore 加密保存在这台安卓手机本地，永远不会上传服务器，也不会发给 iPhone。",
+                text = tr("锁屏密码仅通过 Android Keystore 加密保存在这台安卓手机本地，永远不会上传服务器，也不会发给 iPhone。",
+                    "Your lock PIN is encrypted locally in Android Keystore—never uploaded to servers or sent to iPhone."),
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 color = TextSecondary

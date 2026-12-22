@@ -18,6 +18,17 @@ struct VideoQualityPreset: Equatable, Hashable {
         return "\(maxSize)p · \(mbps)M"
     }
 
+    func displayLabel(en: Bool) -> String {
+        if !en { return label }
+        let mbps = max(1, bitrate / 1_000_000)
+        switch maxSize {
+        case ..<900: return "Saver 720p · \(mbps)M"
+        case 900...1100 where mbps <= 4: return "Balanced 1080p · \(mbps)M"
+        case 900...1100: return "HD 1080p · \(mbps)M"
+        default: return "Ultra 1440p · \(mbps)M"
+        }
+    }
+
     static let presets: [VideoQualityPreset] = [
         VideoQualityPreset(label: "省流 720p · 2M", maxSize: 720, bitrate: 2_000_000, maxFps: 30),
         VideoQualityPreset(label: "均衡 1080p · 4M", maxSize: 1080, bitrate: 4_000_000, maxFps: 60),

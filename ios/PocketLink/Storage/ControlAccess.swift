@@ -6,14 +6,18 @@ import LocalAuthentication
 final class ControlAccess {
     private static var verifying = false
 
-    static let name: String = {
+    static func localizedName(en: Bool) -> String {
         let context = LAContext()
         _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
         switch context.biometryType {
-        case .faceID: return "面容 ID"
-        case .touchID: return "触控 ID"
-        default: return "生物识别"
+        case .faceID: return en ? "Face ID" : "面容 ID"
+        case .touchID: return en ? "Touch ID" : "触控 ID"
+        default: return en ? "Biometrics" : "生物识别"
         }
+    }
+
+    static let name: String = {
+        localizedName(en: false)
     }()
 
     static func verify(reason: String) async -> Bool {

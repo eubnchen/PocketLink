@@ -6,6 +6,7 @@ struct AppSettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.appEnglish) private var isEn
 
     @State private var verificationTask: Task<Void, Never>?
     @State private var validationFailed = false
@@ -20,11 +21,11 @@ struct AppSettingsView: View {
                 NavigationStack {
                     settingsScrollBody
                         .background { DashboardBackdrop() }
-                        .navigationTitle("设置")
+                        .navigationTitle(L("设置", "Settings", en: isEn))
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .confirmationAction) {
-                                Button("完成") { dismiss() }
+                                Button(L("完成", "Done", en: isEn)) { dismiss() }
                                     .tint(.primary)
                             }
                         }
@@ -35,6 +36,7 @@ struct AppSettingsView: View {
             HomeBallGuideOverlay(haptics: settings.hapticFeedbackEnabled) {
                 showHomeGuide = false
             }
+            .environment(\.appEnglish, settings.isEnglish)
             .background(Color.black.ignoresSafeArea())
         }
         .onDisappear {
@@ -46,43 +48,50 @@ struct AppSettingsView: View {
     private var settingsScrollBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                appearanceAndLanguageSection
                 accessSettings
-                section("视频与清晰度", symbol: "rectangle.inset.filled") {
-                    Text("默认画面质量").font(.headline)
+                section(L("视频与清晰度", "Video & Quality", en: isEn), symbol: "rectangle.inset.filled") {
+                    Text(L("默认画面质量", "Default Stream Quality", en: isEn)).font(.headline)
                     qualityOptions
-                    Toggle("弱网时自动调整画质", isOn: $settings.adaptiveVideo)
-                    hint("网络持续拥堵时暂时降低画质，稳定后逐档恢复。你选择的画质是上限，可在远控快捷菜单中调整。")
+                    Toggle(L("弱网时自动调整画质", "Adaptive Quality on Slow Networks", en: isEn), isOn: $settings.adaptiveVideo)
+                    hint(L("网络持续拥堵时暂时降低画质，稳定后逐档恢复。你选择的画质是上限，可在远控快捷菜单中调整。",
+                           "Temporarily steps down bitrate during network congestion and recovers automatically. Your choice sets the ceiling.", en: isEn))
                 }
-                section("操控与交互", symbol: "hand.tap") {
-                    Text("远控操控栏风格").font(.headline)
+                section(L("操控与交互", "Controls & Interaction", en: isEn), symbol: "hand.tap") {
+                    Text(L("远控操控栏风格", "Remote Control Mode", en: isEn)).font(.headline)
                     ForEach(RemoteHudStyle.allCases) { style in
                         Button { settings.hudStyle = style } label: {
                             HStack(spacing: 9) {
-                                Image(systemName: style == .floatingBall ? "circle.circle" : "dock.rectangle")
-                                Text(style.displayName)
+                                Image(systemName: style.symbol)
+                                Text(style.displayName(en: isEn))
                                 Spacer(minLength: 0)
                                 Image(systemName: settings.hudStyle == style ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(settings.hudStyle == style ? DashboardInk.green : .gray)
                             }
                             .font(.subheadline)
-                            .frame(minHeight: 34)
+                            .frame(minHeight: 36)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(settings.hudStyle == style ? .isSelected : [])
                     }
+                    if settings.hudStyle == .fullTouch {
+                        hint(L("无悬浮 Home 键，直接使用安卓原生手势（底部上滑回桌面、上滑停顿多任务、左右侧滑返回）。系统边缘手势已延迟保护：需连续上滑两次才退出 PocketLink，避免误退；三指轻点屏幕或双击顶部居中可呼出远控快捷面板。",
+                               "Zero on-screen buttons—use native Android gestures (bottom swipe up for Home, hold for Recents, side swipe for Back). iOS system edge gestures are deferred so exiting PocketLink requires swiping up twice; 3-finger tap anywhere or double-tap top center opens the Quick Panel.", en: isEn))
+                    }
                     if settings.hudStyle == .floatingBall {
                         Divider().overlay(.primary.opacity(0.10))
-                        Text("悬浮 Home 键形态").font(.subheadline.weight(.semibold))
+                        Text(L("悬浮 Home 键形态", "Floating Home Button Style", en: isEn)).font(.subheadline.weight(.semibold))
                         ballAppearanceOptions
-                        hint("静置 2.5 秒自动半隐贴边，轻触即时唤醒，上拉呼出远控快捷面板。")
+                        hint(L("静置 2.5 秒自动半隐贴边，轻触即时唤醒，上拉呼出远控快捷面板。",
+                               "Auto-dims and tucks gently after 2.5s idle; tap to wake, pull up to open the Quick Panel.", en: isEn))
                         Button {
                             showHomeGuide = true
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "hand.tap")
                                     .foregroundStyle(DashboardInk.cyan)
-                                Text("查看悬浮 Home 键操作引导")
+                                Text(L("查看悬浮 Home 键操作引导", "Floating Home Button Guide", en: isEn))
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.primary)
                                 Spacer()
@@ -97,19 +106,20 @@ struct AppSettingsView: View {
                         .buttonStyle(.plain)
                     }
                     Divider().overlay(.primary.opacity(0.10))
-                    Toggle("自动同步安卓剪贴板到 iPhone", isOn: $settings.autoCopyRemoteClipboard)
-                    hint("关闭「自动同步剪贴板」时，收到手机复制的内容会在顶部轻提示，点击后再写入 iPhone 剪贴板，避免频繁弹出系统粘贴横幅。")
-                    Toggle("远控期间保持 iPhone 常亮", isOn: $settings.keepScreenAwake)
-                    Toggle("按键触感震动反馈", isOn: $settings.hapticFeedbackEnabled)
+                    Toggle(L("自动同步安卓剪贴板到 iPhone", "Auto-Copy Android Clipboard", en: isEn), isOn: $settings.autoCopyRemoteClipboard)
+                    hint(L("关闭「自动同步剪贴板」时，收到手机复制的内容会在顶部轻提示，点击后再写入 iPhone 剪贴板，避免频繁弹出系统粘贴横幅。",
+                           "When disabled, remote clipboard updates appear as a subtle banner you can tap to copy manually.", en: isEn))
+                    Toggle(L("远控期间保持 iPhone 常亮", "Keep iPhone Awake While Controlling", en: isEn), isOn: $settings.keepScreenAwake)
+                    Toggle(L("按键触感震动反馈", "Haptic Feedback", en: isEn), isOn: $settings.hapticFeedbackEnabled)
                 }
-                section("连接与安全特性", symbol: "checkmark.shield") {
-                    Label("不占用 iOS 系统 VPN，可与代理工具长期共存", systemImage: "network")
-                    Label("同 Wi-Fi 自动局域网 P2P 直连，跨网回落 Cloudflare TURN", systemImage: "bolt.horizontal.circle")
-                    Label("配对密钥仅存于本机 iOS 钥匙串，信令全程端到端加密", systemImage: "lock.shield")
+                section(L("连接与安全特性", "Security & Transport", en: isEn), symbol: "checkmark.shield") {
+                    Label(L("不占用 iOS 系统 VPN，可与代理工具长期共存", "Does not occupy iOS VPN; coexists cleanly with proxies", en: isEn), systemImage: "network")
+                    Label(L("同 Wi-Fi 自动局域网 P2P 直连，跨网回落 Cloudflare TURN", "Direct LAN P2P on same Wi-Fi, Cloudflare TURN fallback across networks", en: isEn), systemImage: "bolt.horizontal.circle")
+                    Label(L("配对密钥仅存于本机 iOS 钥匙串，信令全程端到端加密", "Pairing keys stay in iOS Keychain with end-to-end encrypted signaling", en: isEn), systemImage: "lock.shield")
                 }
-                section("关于", symbol: "info.circle") {
+                section(L("关于", "About", en: isEn), symbol: "info.circle") {
                     HStack {
-                        Text("版本")
+                        Text(L("版本", "Version", en: isEn))
                         Spacer()
                         Text("PocketLink v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"))
                             .font(.subheadline.monospacedDigit())
@@ -122,6 +132,62 @@ struct AppSettingsView: View {
             .padding(.bottom, embedded ? 114 : 28)
             .frame(maxWidth: 580)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var appearanceAndLanguageSection: some View {
+        section(L("外观与语言", "Appearance & Language", en: isEn), symbol: "paintbrush") {
+            Text(L("深浅色主题", "Theme", en: isEn)).font(.subheadline.weight(.semibold))
+            HStack(spacing: 8) {
+                ForEach(AppThemeMode.allCases) { mode in
+                    let selected = settings.themeMode == mode
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+                            settings.themeMode = mode
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: mode.symbol)
+                                .font(.caption.weight(.semibold))
+                            Text(mode.title(en: isEn))
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.76)
+                        }
+                        .foregroundStyle(selected ? Color(red: 0.04, green: 0.16, blue: 0.10) : .primary)
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background { selectableChipBackground(selected: selected) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+
+            Divider().overlay(.primary.opacity(0.10))
+
+            Text(L("界面语言", "Language", en: isEn)).font(.subheadline.weight(.semibold))
+            HStack(spacing: 8) {
+                ForEach(AppLanguageMode.allCases) { lang in
+                    let selected = settings.languageMode == lang
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+                            settings.languageMode = lang
+                        }
+                    } label: {
+                        Text(lang.title(en: isEn))
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                            .foregroundStyle(selected ? Color(red: 0.04, green: 0.16, blue: 0.10) : .primary)
+                            .padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background { selectableChipBackground(selected: selected) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
         }
     }
 
@@ -143,36 +209,42 @@ struct AppSettingsView: View {
     }
 
     private var accessSettings: some View {
-        section("远控与隐私", symbol: "lock.shield") {
+        let bioName = ControlAccess.localizedName(en: isEn)
+        return section(L("远控与隐私", "Access & Privacy", en: isEn), symbol: "lock.shield") {
             if settings.needsProtectionReview {
-                Label("旧版连接保护已开启", systemImage: "lock.fill").font(.headline)
-                hint("切换后，已配对的安卓手机解锁时可直接连接。请先用\(ControlAccess.name)确认这次设置变更。取消会保留原保护，不会发起连接。")
-                Button("改为仅锁屏时验证", action: switchToLockCheck)
+                Label(L("旧版连接保护已开启", "Legacy Protection Enabled", en: isEn), systemImage: "lock.fill").font(.headline)
+                hint(L("切换后，已配对的安卓手机解锁时可直接连接。请先用\(bioName)确认这次设置变更。取消会保留原保护，不会发起连接。",
+                       "Once switched, unlocked Android devices connect directly. Confirm this change with \(bioName).", en: isEn))
+                Button(L("改为仅锁屏时验证", "Switch to Lock-Screen Only", en: isEn), action: switchToLockCheck)
                     .buttonStyle(.borderedProminent)
                     .tint(DashboardInk.ink)
                     .disabled(verificationTask != nil)
                 if verificationTask != nil {
-                    ProgressView("正在确认设置…").font(.caption)
+                    ProgressView(L("正在确认设置…", "Confirming…", en: isEn)).font(.caption)
                 } else if validationFailed {
-                    Label("未完成验证，已保留原保护。", systemImage: "info.circle")
+                    Label(L("未完成验证，已保留原保护。", "Verification cancelled; legacy protection kept.", en: isEn), systemImage: "info.circle")
                         .font(.caption).foregroundStyle(.orange)
                 }
             } else {
                 if protectionUpdated {
-                    Label("已更新。返回设备页后，轻点即可连接。", systemImage: "checkmark.circle.fill")
+                    Label(L("已更新。返回设备页后，轻点即可连接。", "Updated. Return to Devices to connect.", en: isEn), systemImage: "checkmark.circle.fill")
                         .font(.subheadline)
                 }
-                Toggle("仅在安卓锁屏时使用\(ControlAccess.name)", isOn: $settings.checkAndroidLock)
+                Toggle(L("仅在安卓锁屏时使用\(bioName)", "Require \(bioName) Only When Locked", en: isEn), isOn: $settings.checkAndroidLock)
                 if settings.checkAndroidLock {
-                    hint("已解锁的手机可直接连接。安卓连续两次确认锁屏后，才会请求验证。自动重连不会重复验证。")
+                    hint(L("已解锁的手机可直接连接。安卓连续两次确认锁屏后，才会请求验证。自动重连不会重复验证。",
+                           "Unlocked phones connect immediately. Verification is only prompted after Android confirms lock screen.", en: isEn))
                 } else {
-                    hint("连接后不自动验证。需要时可在设备菜单中选择「锁屏时验证并唤醒」。")
+                    hint(L("连接后不自动验证。需要时可在设备菜单中选择「锁屏时验证并唤醒」。",
+                           "No automatic verification on connect. Use the device menu when you need lock-screen unlock.", en: isEn))
                 }
             }
-            hint("安卓端在「设置 → 自动解锁」加密存入本机锁屏密码并开启后，仅在安卓锁屏时通过 iPhone \(ControlAccess.name)验证即可自动解锁；每次连接最多尝试一次，失败即停止避免锁机。")
+            hint(L("安卓端在「设置 → 自动解锁」加密存入本机锁屏密码并开启后，仅在安卓锁屏时通过 iPhone \(bioName)验证即可自动解锁；每次连接最多尝试一次，失败即停止避免锁机。",
+                   "Store your lock PIN encrypted on Android (Settings → Auto-Unlock) to unlock remotely via iPhone \(bioName) only when locked. Limited to one attempt per session.", en: isEn))
             Divider().overlay(.primary.opacity(0.10))
-            Toggle("黑屏前画面参考", isOn: $settings.enableFrameReference)
-            hint("检测到黑屏就会暂停远程输入。开启此选项后，才会在内存中暂留黑屏前的只读缩略图，最多保留 30 秒。")
+            Toggle(L("黑屏前画面参考", "Pre-Blackout Frame Reference", en: isEn), isOn: $settings.enableFrameReference)
+            hint(L("检测到黑屏就会暂停远程输入。开启此选项后，才会在内存中暂留黑屏前的只读缩略图，最多保留 30 秒。",
+                   "Remote input pauses on protected/black screens. When enabled, keeps a read-only in-memory thumbnail for up to 30 seconds.", en: isEn))
         }
     }
 
@@ -200,7 +272,7 @@ struct AppSettingsView: View {
                     HStack(spacing: 7) {
                         Image(systemName: option.symbol)
                             .font(.subheadline.weight(.semibold))
-                        Text(option.title)
+                        Text(option.title(en: isEn))
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
@@ -208,23 +280,7 @@ struct AppSettingsView: View {
                     .foregroundStyle(selected ? Color(red: 0.04, green: 0.16, blue: 0.10) : .primary)
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background {
-                        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        if selected {
-                            shape.fill(
-                                LinearGradient(
-                                    colors: [Color(red: 0.62, green: 1.0, blue: 0.85), DashboardInk.green],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .overlay(shape.strokeBorder(.white.opacity(0.72), lineWidth: 1))
-                            .shadow(color: DashboardInk.green.opacity(0.30), radius: 8, y: 4)
-                        } else {
-                            shape.fill(.primary.opacity(0.06))
-                                .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.75))
-                        }
-                    }
+                    .background { selectableChipBackground(selected: selected) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -239,34 +295,37 @@ struct AppSettingsView: View {
             ForEach(Array(VideoQualityPreset.presets.enumerated()), id: \.offset) { index, preset in
                 let selected = index == settings.defaultQualityIndex
                 Button { settings.defaultQualityIndex = index } label: {
-                    Text(preset.label)
+                    Text(preset.displayLabel(en: isEn))
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .minimumScaleFactor(0.83)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(selected ? Color(red: 0.04, green: 0.16, blue: 0.10) : .primary)
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .background {
-                            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            if selected {
-                                shape.fill(
-                                    LinearGradient(
-                                        colors: [Color(red: 0.62, green: 1.0, blue: 0.85), DashboardInk.green],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                                .overlay(shape.strokeBorder(.white.opacity(0.72), lineWidth: 1))
-                                .shadow(color: DashboardInk.green.opacity(0.32), radius: 8, y: 4)
-                            } else {
-                                shape.fill(.primary.opacity(0.06))
-                                    .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.75))
-                            }
-                        }
+                        .background { selectableChipBackground(selected: selected) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
+        }
+    }
+
+    @ViewBuilder
+    private func selectableChipBackground(selected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        if selected {
+            shape.fill(
+                LinearGradient(
+                    colors: [Color(red: 0.62, green: 1.0, blue: 0.85), DashboardInk.green],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay(shape.strokeBorder(.white.opacity(0.72), lineWidth: 1))
+            .shadow(color: DashboardInk.green.opacity(0.30), radius: 8, y: 4)
+        } else {
+            shape.fill(.primary.opacity(0.06))
+                .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.75))
         }
     }
 

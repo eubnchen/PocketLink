@@ -7,6 +7,7 @@ struct HomeBallGuideOverlay: View {
     let haptics: Bool
     let onFinish: () -> Void
 
+    @Environment(\.appEnglish) private var isEn
     @State private var step = 0
     @State private var animateTick = false
 
@@ -17,32 +18,62 @@ struct HomeBallGuideOverlay: View {
         let tip: String
     }
 
-    private let steps: [GuideStep] = [
-        GuideStep(
-            badge: "步骤 1 / 4",
-            title: "单击圆点 · 返回安卓桌面",
-            detail: "轻点一次悬浮圆点，立即模拟安卓 Home 键回到主屏幕，无需伸手去划底部导航条。",
-            tip: "提示：点圆点以外的任意区域都会直接操控安卓画面。"
-        ),
-        GuideStep(
-            badge: "步骤 2 / 4",
-            title: "双击圆点 · 打开多任务切换",
-            detail: "快速连续轻点两下悬浮圆点，一键呼出安卓最近任务列表，方便在微信、浏览器间切换。",
-            tip: "提示：与单击间隔极短，手感接近实体 Home 键。"
-        ),
-        GuideStep(
-            badge: "步骤 3 / 4",
-            title: "直接上拉 · 呼出远控快捷面板",
-            detail: "手指放在悬浮圆点上直接向上推，即可弹出快捷面板，一键使用原机键盘、息屏控机、画质与更多工具。",
-            tip: "提示：也可以在底部栏设置中切换为固定底部工具栏。"
-        ),
-        GuideStep(
-            badge: "步骤 4 / 4",
-            title: "长按拖动 · 自由贴边不遮挡",
-            detail: "按住悬浮圆点约 0.4 秒感受到震动后，即可任意拖到屏幕左右边缘合适高度，松手自动吸附贴边。",
-            tip: "提示：圆点位置会自动记住，横竖屏与弹出键盘都不会跑偏。"
-        )
-    ]
+    private var steps: [GuideStep] {
+        if isEn {
+            return [
+                GuideStep(
+                    badge: "Step 1 / 4",
+                    title: "Single Tap · Android Home",
+                    detail: "Tap the floating button once to return to the Android Home screen without reaching for the bottom edge.",
+                    tip: "Tip: Touching anywhere outside the button controls Android directly."
+                ),
+                GuideStep(
+                    badge: "Step 2 / 4",
+                    title: "Double Tap · Recent Apps",
+                    detail: "Double-tap quickly to open Android's app switcher and jump between apps effortlessly.",
+                    tip: "Tip: Fast double-tap response feels crisp and immediate."
+                ),
+                GuideStep(
+                    badge: "Step 3 / 4",
+                    title: "Pull Up · Quick Control Panel",
+                    detail: "Slide upward directly on the button to open the Quick Panel for native keyboard, screen-off control, quality, and tools.",
+                    tip: "Tip: You can also switch to Full-Touchscreen Gestures in Settings."
+                ),
+                GuideStep(
+                    badge: "Step 4 / 4",
+                    title: "Hold & Drag · Snap to Any Edge",
+                    detail: "Hold for 0.4s until haptic feedback, then drag anywhere along either side edge; it auto-dims after 2.5s idle.",
+                    tip: "Tip: Your docked height is saved across orientations and keyboard popups."
+                )
+            ]
+        }
+        return [
+            GuideStep(
+                badge: "步骤 1 / 4",
+                title: "单击圆点 · 返回安卓桌面",
+                detail: "轻点一次悬浮圆点，立即模拟安卓 Home 键回到主屏幕，无需伸手去划底部导航条。",
+                tip: "提示：点圆点以外的任意区域都会直接操控安卓画面。"
+            ),
+            GuideStep(
+                badge: "步骤 2 / 4",
+                title: "双击圆点 · 打开多任务切换",
+                detail: "快速连续轻点两下悬浮圆点，一键呼出安卓最近任务列表，方便在微信、浏览器间切换。",
+                tip: "提示：与单击间隔极短，手感接近实体 Home 键。"
+            ),
+            GuideStep(
+                badge: "步骤 3 / 4",
+                title: "直接上拉 · 呼出远控快捷面板",
+                detail: "手指放在悬浮圆点上直接向上推，即可弹出快捷面板，一键使用原机键盘、息屏控机、画质与更多工具。",
+                tip: "提示：也可在设置中切换为无 Home 键的全触屏手势模式。"
+            ),
+            GuideStep(
+                badge: "步骤 4 / 4",
+                title: "长按拖动 · 自由贴边不遮挡",
+                detail: "按住悬浮圆点约 0.4 秒感受到震动后，即可任意拖到屏幕左右边缘合适高度，静置 2.5 秒自动半隐贴边。",
+                tip: "提示：圆点位置会自动记住，横竖屏与弹出键盘都不会跑偏。"
+            )
+        ]
+    }
 
     var body: some View {
         let current = steps[step]
@@ -61,7 +92,7 @@ struct HomeBallGuideOverlay: View {
                         .padding(.vertical, 6)
                         .background(.white.opacity(0.14), in: Capsule())
                     Spacer()
-                    Button("跳过") {
+                    Button(L("跳过", "Skip", en: isEn)) {
                         feedback()
                         onFinish()
                     }
@@ -132,7 +163,7 @@ struct HomeBallGuideOverlay: View {
                                 step -= 1
                             }
                         } label: {
-                            Text("上一步")
+                            Text(L("上一步", "Back", en: isEn))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity, minHeight: 48)
@@ -152,7 +183,7 @@ struct HomeBallGuideOverlay: View {
                             onFinish()
                         }
                     } label: {
-                        Text(step + 1 < steps.count ? "下一步" : "我知道了")
+                        Text(step + 1 < steps.count ? L("下一步", "Next", en: isEn) : L("我知道了", "Got It", en: isEn))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(Color(red: 0.04, green: 0.14, blue: 0.09))
                             .frame(maxWidth: .infinity, minHeight: 48)

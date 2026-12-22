@@ -5,6 +5,7 @@ import SwiftUI
 struct QRScannerSheet: View {
     let onPaired: (PairedDevice) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appEnglish) private var isEn
 
     @State private var manualUri: String = ""
     @State private var errorMessage: String?
@@ -37,14 +38,15 @@ struct QRScannerSheet: View {
                 }
                 .padding(.horizontal)
 
-                Text("对准 Android 端 PocketLink 首页二维码即可完成端到端密钥交换")
+                Text(L("对准 Android 端 PocketLink 首页二维码即可完成端到端密钥交换",
+                       "Align with the QR code on Android PocketLink to complete end-to-end key exchange", en: isEn))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("或手动粘贴配对链接 (pocketlink://pair?...)")
+                    Text(L("或手动粘贴配对链接 (pocketlink://pair?...)", "Or paste pairing URI (pocketlink://pair?...)", en: isEn))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                     HStack(spacing: 8) {
@@ -54,7 +56,7 @@ struct QRScannerSheet: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
                             .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        Button("导入") {
+                        Button(L("导入", "Import", en: isEn)) {
                             handleUri(manualUri)
                         }
                         .font(.subheadline.weight(.semibold))
@@ -86,11 +88,11 @@ struct QRScannerSheet: View {
             }
             .padding(.top)
             .background { DashboardBackdrop() }
-            .navigationTitle("扫码配对被控端")
+            .navigationTitle(L("扫码配对被控端", "Scan Pairing QR", en: isEn))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button(L("关闭", "Close", en: isEn)) { dismiss() }
                 }
             }
         }
@@ -102,7 +104,7 @@ struct QRScannerSheet: View {
             onPaired(device)
             dismiss()
         } catch {
-            errorMessage = "二维码无效或格式不匹配（\(error)）"
+            errorMessage = L("二维码无效或格式不匹配（\(error)）", "Invalid QR code format (\(error))", en: isEn)
         }
     }
 }
