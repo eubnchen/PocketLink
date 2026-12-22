@@ -10,6 +10,8 @@ import android.util.Log
 import android.view.KeyEvent
 import com.pocketlink.host.activation.ActivationManager
 import com.pocketlink.host.activation.RemoteStreamSlot
+import com.pocketlink.host.activation.ScrcpyDiagnosticCode
+import com.pocketlink.host.activation.ScrcpyDiagnostics
 import com.pocketlink.host.activation.ScrcpySessionHandle
 import com.pocketlink.host.crypto.DerivedPairKeys
 import com.pocketlink.host.crypto.PairCrypto
@@ -159,6 +161,10 @@ class WebRtcHostSession(
 
     private val frameCounter = AtomicInteger(0)
     private val droppedCounter = AtomicInteger(0)
+    private val framesSentCounter = AtomicLong(0L)
+    private val keyframesSentCounter = AtomicLong(0L)
+    @Volatile
+    private var activeBackendId = ""
     @Volatile
     private var measuredFps = 0
     @Volatile
@@ -567,6 +573,9 @@ class WebRtcHostSession(
                         .put("fps", measuredFps)
                         .put("kbps", measuredKbps)
                         .put("dropped", droppedCounter.get())
+                        .put("framesSent", framesSentCounter.get())
+                        .put("keyframesSent", keyframesSentCounter.get())
+                        .put("backend", activeBackendId)
                         .put("battery", battery)
                         .put("charging", charging)
                         .put("screenOn", powerManager.isInteractive)
@@ -652,7 +661,9 @@ class WebRtcHostSession(
     private fun reportVideo(stage: VideoStage) {
         if (!authenticated) return
         onVideoStage(stage)
-        sendControlJson(JSONObject().put("t", "video_stage").put("stage", stage.wire))
+        val msg = JSONObject().put("t", "video_stage").put("stage", stage.wire)
+        if (activeBackendId.isNotEmpty()) msg.put("backend", activeBackendId)
+        sendControlJson(msg)
     }
 
     private suspend fun runStream(config: ScrcpyVideoConfig) {
@@ -660,6 +671,7 @@ class WebRtcHostSession(
         fun current() = owner.isActive && authenticated && streamJob === owner
         var stream: ScrcpySessionHandle? = null
         var startupTimer: Job? = null
+        val firstFrameTimedOut = AtomicBoolean(false)
         var stage = VideoStage.PREPARING
         fun report(next: VideoStage) {
             if (!current()) return
@@ -671,8 +683,9 @@ class WebRtcHostSession(
             report(VideoStage.PREPARING)
             // Assign inside the timeout so even a cancellation at the return
             // boundary still leaves the handle owned by our finally block.
-            withTimeout(22_000L) {
+            withTimeout(24_000L) {
                 stream = activationManager.startScrcpy(config) { backend ->
+                    activeBackendId = backend
                     report(if (backend == "wireless_adb") VideoStage.WIRELESS else VideoStage.BRIDGE)
                 }
             }
@@ -688,6 +701,7 @@ class WebRtcHostSession(
                 delay(8_000L)
                 // A sleeping screen can legitimately produce no packets.
                 if (current() && powerManager.isInteractive && pending.compareAndSet(true, false)) {
+                    firstFrameTimedOut.set(true)
                     runCatching { handle.close() }
                 }
             }
@@ -714,19 +728,36 @@ class WebRtcHostSession(
                 clipJob.cancel()
             }
             if (current()) {
+                val detail = if (firstFrameTimedOut.get()) {
+                    ScrcpyDiagnosticCode.FIRST_FRAME_TIMEOUT
+                } else {
+                    ScrcpyDiagnosticCode.VIDEO_EOF
+                }
                 onVideoStage(VideoStage.FAILED)
-                sendControlJson(JSONObject().put("t", "video_ended").put("stage", stage.wire))
+                sendControlJson(
+                    JSONObject()
+                        .put("t", "video_ended")
+                        .put("stage", stage.wire)
+                        .put("backend", activeBackendId)
+                        .put("detail", detail.wire)
+                )
             }
         } catch (e: Exception) {
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
             if (current()) {
-                val activation = listOf("未激活", "无线调试未连接", "Shizuku 未运行").any {
-                    e.message?.startsWith(it) == true
-                }
+                val detail = ScrcpyDiagnostics.classifyException(e)
+                val activation = detail == ScrcpyDiagnosticCode.ACTIVATION_REQUIRED ||
+                    detail == ScrcpyDiagnosticCode.ADB_NOT_CONNECTED
                 onVideoStage(VideoStage.FAILED)
-                sendControlJson(JSONObject().put("t", "host_error").put("stage", stage.wire)
-                    .put("code", if (activation) "activation_required" else "video_start_failed")
-                    .put("message", if (activation) "请先在安卓端完成远控授权" else "安卓暂时无法启动画面"))
+                sendControlJson(
+                    JSONObject()
+                        .put("t", "host_error")
+                        .put("stage", stage.wire)
+                        .put("backend", activeBackendId)
+                        .put("detail", detail.wire)
+                        .put("code", if (activation) "activation_required" else "video_start_failed")
+                        .put("message", if (activation) "请先在安卓端完成远控授权" else "安卓暂时无法启动画面")
+                )
             }
         } finally {
             startupTimer?.cancel()
@@ -798,7 +829,18 @@ class WebRtcHostSession(
                             } else {
                                 if (now - lastResetRequestMs > 1500L) {
                                     lastResetRequestMs = now
-                                    runCatching { controlWriter?.resetVideo() }
+                                    val activeWriter = controlWriter
+                                    if (activeWriter != null) {
+                                        scope.launch {
+                                            if (activeWriter === controlWriter && authenticated) {
+                                                runCatching {
+                                                    withTimeout(2_000L) {
+                                                        runInterruptible { activeWriter.resetVideo() }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 droppedCounter.incrementAndGet()
                                 continue
@@ -824,6 +866,8 @@ class WebRtcHostSession(
                         continue
                     }
                     if (!current()) break
+                    framesSentCounter.incrementAndGet()
+                    if (packet.isKeyFrame) keyframesSentCounter.incrementAndGet()
                     if (!sentPicture) {
                         sentPicture = true
                         firstFrame()

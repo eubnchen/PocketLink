@@ -32,9 +32,21 @@ class ServerProbeTest {
         }
     }
 
+    @Test fun skipsLeadingShellOutputBeforeMarkerWithoutWaitingForEof() {
+        val payload = "warning: linker unused\r\ninfo: ok\nPL:$hash\n"
+        val peer = object : ByteArrayInputStream(payload.toByteArray()) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                check(available() > 0) { "Must stop immediately after PL marker line" }
+                return super.read(b, off, minOf(7, len))
+            }
+        }
+        assertEquals(hash, ServerProbe.readDigest(peer))
+    }
+
     @Test fun explicitMissingFileIsDistinctFromTruncatedOrUnexpectedOutput() {
         assertNull(ServerProbe.readDigest("PL:\n".byteInputStream()))
-        for (invalid in listOf("", "PL:", "PL:$hash", "PL:xx\n", "x".repeat(90), "PL:${"z".repeat(64)}\n")) {
+        assertNull(ServerProbe.readDigest("notice\nPL:\n".byteInputStream()))
+        for (invalid in listOf("", "PL:", "PL:$hash", "PL:xx\n", "x".repeat(90), "x".repeat(2100), "PL:${"z".repeat(64)}\n")) {
             assertThrows(IOException::class.java) { ServerProbe.readDigest(invalid.byteInputStream()) }
         }
     }

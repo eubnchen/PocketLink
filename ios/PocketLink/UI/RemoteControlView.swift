@@ -22,6 +22,7 @@ struct RemoteControlView: View {
     @State private var showNotifications = false
     @State private var showQualityPicker = false
     @State private var showSettings = false
+    @State private var showDiagnostics = false
     @FocusState private var textInputFocused: Bool
 
     init(
@@ -108,6 +109,9 @@ struct RemoteControlView: View {
         }
         .sheet(isPresented: $showSettings) {
             AppSettingsView(settings: settings)
+        }
+        .sheet(isPresented: $showDiagnostics) {
+            SessionDiagnosticsView(controller: controller)
         }
         .confirmationDialog("切换远控画质", isPresented: $showQualityPicker, titleVisibility: .visible) {
             ForEach(VideoQualityPreset.presets, id: \.self) { preset in
@@ -229,6 +233,7 @@ struct RemoteControlView: View {
         sessionStarted = false
         hideControls()
         showSettings = false
+        showDiagnostics = false
         controller.setPrivacy(foreground: false, reference: settings.enableFrameReference)
         controller.disconnect()
     }
@@ -255,7 +260,7 @@ struct RemoteControlView: View {
     }
 
     private enum PanelDestination {
-        case typing, quality, notifications, settings
+        case typing, quality, notifications, settings, diagnostics
     }
 
     private func dismissPanel(to destination: PanelDestination) {
@@ -274,6 +279,7 @@ struct RemoteControlView: View {
         case .quality: showQualityPicker = true
         case .notifications: showNotifications = true
         case .settings: showSettings = true
+        case .diagnostics: showDiagnostics = true
         }
     }
 
@@ -296,6 +302,19 @@ struct RemoteControlView: View {
                     Text("远控快捷面板")
                         .font(.headline)
                     Spacer()
+                    Button {
+                        dismissPanel(to: .diagnostics)
+                    } label: {
+                        Image(systemName: "stethoscope")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(panelSurface, in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("连接诊断")
                     Button("关闭") { showFloatingMenu = false }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)

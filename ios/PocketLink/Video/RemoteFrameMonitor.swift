@@ -4,24 +4,28 @@ import PocketLinkCore
 import UIKit
 import VideoToolbox
 
-/// Check authenticated video independently of the optional, read-only thumbnail.
+/// Non-blocking passive luminance observer for protected (FLAG_SECURE) black frames
+/// and optional read-only pre-black reference thumbnails. Never blocks or interrupts
+/// primary H.264 display rendering on unlocked screens.
 final class RemoteFrameMonitor {
     typealias Window = ReferenceFrameWindow<UIImage>
     var onChange: ((Window.Change) -> Void)?
     var onNeedPicture: (() -> Void)?
+    var onStatus: ((String) -> Void)?
     private let retainReference: Bool
     private var window: Window
     // Only touched on the serial video ingest queue.
     private var reportedOverflow = false
     private var lastRefresh: TimeInterval?
+    private var needsKeyframeSync = true
 
     init(retainReference: Bool, initiallyBlack: Bool) {
         self.retainReference = retainReference
         window = Window(retainReference: retainReference, initiallyBlack: initiallyBlack)
     }
 
-    private let queue = DispatchQueue(label: "com.pocketlink.reference.decoding", qos: .userInitiated)
-    private let pending = DispatchSemaphore(value: 4)
+    private let queue = DispatchQueue(label: "com.pocketlink.reference.decoding", qos: .utility)
+    private let pending = DispatchSemaphore(value: 8)
     private lazy var context = CIContext(options: [.cacheIntermediates: false])
     private var decoder: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
@@ -36,12 +40,17 @@ final class RemoteFrameMonitor {
         if let decoder { VTDecompressionSessionInvalidate(decoder) }
     }
 
-    /// Never block the WebRTC queue. An overrun skips to a new independently decodable frame.
+    /// Never block the WebRTC queue. On bursts, quietly drop frames until the next keyframe
+    /// resynchronizes this passive observer—never tear down the primary stream.
     func ingest(_ frame: AssembledH264Frame, sps: Data? = nil, pps: Data? = nil) {
         guard pending.wait(timeout: .now()) == .success else {
             if !reportedOverflow {
                 reportedOverflow = true
-                queue.async { [weak self] in self?.lostPicture() }
+                queue.async { [weak self] in
+                    guard let self else { return }
+                    self.needsKeyframeSync = true
+                    self.onStatus?("burst_skip")
+                }
             }
             return
         }
@@ -72,11 +81,11 @@ final class RemoteFrameMonitor {
         pps = nil
         size = .zero
         lastID = nil
+        needsKeyframeSync = true
         if formatChanged {
-            let change = window.formatChanged()
-            publish(change)
+            // Only discard stale black-screen thumbnails; never lock out live display.
+            _ = window.formatChanged()
         } else {
-            // Reset is silent. Only an actual decoded visible frame can confirm recovery.
             window = Window(retainReference: retainReference)
         }
     }
@@ -87,11 +96,14 @@ final class RemoteFrameMonitor {
         format = nil
     }
 
-    private func lostPicture() {
+    private func resyncSilently(status: String) {
         releaseDecoder()
-        publish(window.formatChanged())
+        needsKeyframeSync = true
+        onStatus?(status)
+        // Only ask for a fresh keyframe when actively stuck in confirmed black-screen protection.
+        guard window.black else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if let lastRefresh, now - lastRefresh < 1 { return }
+        if let lastRefresh, now - lastRefresh < 1.5 { return }
         lastRefresh = now
         onNeedPicture?()
     }
@@ -111,36 +123,45 @@ final class RemoteFrameMonitor {
         if let lastID, frame.frameId != lastID &+ 1 {
             if frame.isKeyFrame {
                 releaseDecoder()
-                publish(window.formatChanged())
+                needsKeyframeSync = false
             } else {
-                lostPicture()
+                needsKeyframeSync = true
             }
         }
         lastID = frame.frameId
         guard !frame.isConfig, !frame.avccData.isEmpty else { return }
-        if decoder == nil {
+
+        if needsKeyframeSync || decoder == nil {
             guard frame.isKeyFrame, let sps, let pps else { return }
+            releaseDecoder()
             prepare(sps: sps, pps: pps)
+            needsKeyframeSync = false
         }
         guard let decoder, let format,
               let sample = sampleBuffer(frame.avccData, format: format) else {
-            lostPicture()
+            resyncSilently(status: "sample_err")
             return
         }
 
-        // Even the last frame before an idle screen needs a luminance check.
         // No asynchronous/temporal flags: VideoToolbox completes the block before return.
         let output = Output()
         let status = VTDecompressionSessionDecodeFrame(
             decoder, sampleBuffer: sample, flags: [], infoFlagsOut: nil
-        ) { status, _, image, _, _ in
-            if status == noErr { output.buffer = image }
+        ) { cbStatus, _, image, _, _ in
+            output.status = cbStatus
+            if cbStatus == noErr { output.buffer = image }
         }
-        guard status == noErr, let pixelBuffer = output.buffer,
-              let dark = isBlack(pixelBuffer) else {
-            lostPicture()
+        guard status == noErr, output.status == noErr, let pixelBuffer = output.buffer else {
+            let code = status != noErr ? status : output.status
+            resyncSilently(status: "vt_err:\(code)")
             return
         }
+        guard let dark = isBlack(pixelBuffer) else {
+            let fmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
+            resyncSilently(status: "fmt_err:\(fmt)")
+            return
+        }
+        onStatus?(dark ? "black" : "ok")
         if retainReference && timer == nil { startExpiryTimer() }
         let renderer = retainReference ? context : nil
         let change = window.observe(black: dark, time: time, date: date) {
@@ -148,8 +169,7 @@ final class RemoteFrameMonitor {
             return Self.thumbnail(pixelBuffer, context: renderer)
         }
         if case .recovering = change {
-            // Static screens sometimes send only one visible frame. Ask for one
-            // more. A timer by itself can never grant control.
+            // Static screens sometimes send only one visible frame. Ask for one more.
             for delay in [0.3, 0.95] {
                 queue.asyncAfter(deadline: .now() + delay) { [weak self] in
                     guard let self, self.window.recoveryStarted == time else { return }
@@ -163,6 +183,7 @@ final class RemoteFrameMonitor {
 
     private final class Output: @unchecked Sendable {
         var buffer: CVPixelBuffer?
+        var status: OSStatus = noErr
     }
 
     private func startExpiryTimer() {
@@ -231,8 +252,17 @@ final class RemoteFrameMonitor {
 
     /// Screen darkness is only a safety signal. It cannot identify the current app or unlock UI.
     private func isBlack(_ buffer: CVPixelBuffer) -> Bool? {
-        guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-              CVPixelBufferGetPlaneCount(buffer) == 2,
+        let formatType = CVPixelBufferGetPixelFormatType(buffer)
+        let threshold: UInt8
+        switch formatType {
+        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+            threshold = 21
+        case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
+            threshold = 8
+        default:
+            return nil
+        }
+        guard CVPixelBufferGetPlaneCount(buffer) == 2,
               CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let y = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)?.assumingMemoryBound(to: UInt8.self) else { return nil }
@@ -240,7 +270,7 @@ final class RemoteFrameMonitor {
         let height = CVPixelBufferGetHeightOfPlane(buffer, 0)
         let pitch = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
         guard pitch >= width else { return nil }
-        return FrameLuminance.isBlack(width: width, height: height) { x, row in
+        return FrameLuminance.isBlack(width: width, height: height, threshold: threshold) { x, row in
             y[row * pitch + x]
         }
     }

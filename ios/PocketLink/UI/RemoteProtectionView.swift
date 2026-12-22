@@ -8,6 +8,7 @@ struct RemoteProtectionView: View {
     let end: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var showPicture = false
+    @State private var showDiagnostics = false
     @State private var requesting: Task<Void, Never>?
 
     private var visibleChallenge: UUID? {
@@ -37,6 +38,9 @@ struct RemoteProtectionView: View {
             await controller.verifyLock(id, retry: false)
         }
         .onDisappear { requesting?.cancel() }
+        .sheet(isPresented: $showDiagnostics) {
+            SessionDiagnosticsView(controller: controller)
+        }
     }
 
     private var waitingForVideo: Bool {
@@ -97,6 +101,9 @@ struct RemoteProtectionView: View {
                         .disabled(controller.waking || controller.dismissRequest != nil)
                     }
                     Button(action: refresh) { Label("刷新画面", systemImage: "arrow.clockwise") }
+                    Button { showDiagnostics = true } label: {
+                        Label("查看连接诊断", systemImage: "stethoscope")
+                    }
                     if controller.reference != nil {
                         Button { showPicture = true } label: {
                             Label("查看黑屏前画面 · 只读", systemImage: "clock")
@@ -117,9 +124,14 @@ struct RemoteProtectionView: View {
                     Text("连接仍在线").font(.headline)
                     Text(issue).font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button(action: refresh) {
-                        Label("重新启动画面", systemImage: "arrow.clockwise")
-                    }.buttonStyle(.borderedProminent)
+                    HStack(spacing: 10) {
+                        Button(action: refresh) {
+                            Label("重新启动画面", systemImage: "arrow.clockwise")
+                        }.buttonStyle(.borderedProminent)
+                        Button { showDiagnostics = true } label: {
+                            Label("诊断", systemImage: "stethoscope")
+                        }.buttonStyle(.bordered)
+                    }
                 }
                 .padding(16)
                 .frame(maxWidth: 360)

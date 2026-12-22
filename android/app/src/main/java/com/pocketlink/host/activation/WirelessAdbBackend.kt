@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -20,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
@@ -54,6 +56,8 @@ import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 class PocketLinkAdbConnectionManager private constructor(
     private val privKey: PrivateKey,
@@ -158,6 +162,10 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
 
     @Volatile
     private var activeServerStream: AdbStream? = null
+
+    private val serverOutputLock = Any()
+    private val recentServerLines = ArrayDeque<String>(24)
+    private val serverExited = AtomicBoolean(false)
 
     init {
         activeInstance = this
@@ -322,11 +330,14 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
         }
     }
 
-    suspend fun connectTls(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun connectTls(forceReconnect: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         try {
             val connected = runInterruptible {
                 val mgr = adb()
-                mgr.isConnected || mgr.connectTls(context, 10_000L)
+                if (forceReconnect) {
+                    runCatching { mgr.disconnect() }
+                }
+                mgr.isConnected || mgr.connectTls(context, 8_000L)
             }
             if (connected) _lastPairingResult.value = "无线调试已就绪"
             connected
@@ -334,20 +345,43 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
             // Discovery also throws InterruptedException for a normal mDNS timeout.
             currentCoroutineContext().ensureActive()
             false
-        } catch (_: Exception) {
-            Log.w(TAG, "Wireless debugging connection unavailable")
+        } catch (e: Exception) {
+            Log.w(TAG, "Wireless debugging connection unavailable: ${e.message}")
+            runCatching { adb().disconnect() }
             false
         }
     }
 
-    override suspend fun isReady(): Boolean = connectTls()
+    override suspend fun isReady(): Boolean = connectTls(forceReconnect = false)
 
-    private fun ensureServerJarPushed() {
+    private suspend fun openStreamBounded(dest: String, timeoutMs: Long): AdbStream {
+        return try {
+            withTimeout(timeoutMs) {
+                runInterruptible(Dispatchers.IO) {
+                    adb().openStream(dest)
+                }
+            }
+        } catch (timeout: TimeoutCancellationException) {
+            throw ScrcpyStartException(
+                ScrcpyDiagnosticCode.ADB_OPEN_TIMEOUT,
+                "ADB stream open timed out ($dest)",
+                timeout
+            )
+        }
+    }
+
+    private suspend fun ensureServerJarPushed() {
         val path = ScrcpyProtocol.DEFAULT_SERVER_PATH
         // Keep the newline outside the substitution so that a missing file
         // returns a definite empty digest. Do not wait for the shell to close.
         val probe = "printf 'PL:%s\\n' \"$(sha256sum $path 2>/dev/null | cut -d' ' -f1)\""
-        val digest = adb().openStream("shell:$probe").use { ServerProbe.readDigest(it.openInputStream()) }
+        val digest = openStreamBounded("shell:$probe", 3_000L).use { stream ->
+            withTimeout(3_000L) {
+                runInterruptible(Dispatchers.IO) {
+                    ServerProbe.readDigest(stream.openInputStream())
+                }
+            }
+        }
         if (BuildConfig.SCRCPY_SERVER_SHA256.equals(digest, ignoreCase = true)) return
 
         val jar = context.assets.open("scrcpy-server.jar").use { it.readBytes() }
@@ -355,52 +389,96 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
         // Bound the reader by the actual payload length. Closing a channel
         // immediately after flush can discard the last write on some devices.
         val command = "head -c ${bytes.size} | base64 -d > $path && chmod 644 $path; $probe"
-        val installed = adb().openStream("shell:$command").use { stream ->
-            val out = stream.openOutputStream()
-            var offset = 0
-            while (offset < bytes.size) {
-                val chunk = minOf(16 * 1024, bytes.size - offset)
-                out.write(bytes, offset, chunk)
-                offset += chunk
+        val installed = openStreamBounded("shell:$command", 3_000L).use { stream ->
+            withTimeout(8_000L) {
+                runInterruptible(Dispatchers.IO) {
+                    val out = stream.openOutputStream()
+                    var offset = 0
+                    while (offset < bytes.size) {
+                        val chunk = minOf(16 * 1024, bytes.size - offset)
+                        out.write(bytes, offset, chunk)
+                        offset += chunk
+                    }
+                    out.flush()
+                    ServerProbe.readDigest(stream.openInputStream())
+                }
             }
-            out.flush()
-            ServerProbe.readDigest(stream.openInputStream())
         }
         if (!BuildConfig.SCRCPY_SERVER_SHA256.equals(installed, ignoreCase = true)) {
-            throw IOException("Server verification failed")
+            throw ScrcpyStartException(ScrcpyDiagnosticCode.JAR_VERIFY_FAILED, "Server verification failed")
         }
     }
 
     override suspend fun startScrcpy(config: ScrcpyVideoConfig): ScrcpySessionHandle =
         withContext(Dispatchers.IO) {
-            if (!connectTls()) {
-                throw IllegalStateException("无线调试未连接，请先开启无线调试并完成配对")
-            }
-            stopActiveServer()
-            // openStream(), ADB reads and the retry sleep block JVM threads.
-            // A coroutine timeout alone would leave the global stream slot held.
-            withTimeout(8_000L) { runInterruptible { ensureServerJarPushed() } }
-            var handle: ScrcpySessionHandle? = null
-            try {
-                withTimeout(9_000L) {
-                    runInterruptible { handle = openServer(config) }
+            var lastError: Exception? = null
+            for (attempt in 0..1) {
+                if (!connectTls(forceReconnect = attempt > 0)) {
+                    val notConnected = ScrcpyStartException(
+                        ScrcpyDiagnosticCode.ADB_NOT_CONNECTED,
+                        "无线调试未连接，请先开启无线调试并完成配对"
+                    )
+                    lastError = notConnected
+                    if (attempt == 0) continue
+                    throw notConnected
                 }
-                checkNotNull(handle)
-            } catch (e: Exception) {
-                handle?.close()
-                throw e
+                stopActiveServer()
+                var handle: ScrcpySessionHandle? = null
+                try {
+                    ensureServerJarPushed()
+                    val opened = openServer(config)
+                    handle = opened
+                    return@withContext opened
+                } catch (cancelled: CancellationException) {
+                    handle?.close()
+                    if (cancelled !is TimeoutCancellationException) throw cancelled
+                    lastError = ScrcpyStartException(
+                        ScrcpyDiagnosticCode.ADB_OPEN_TIMEOUT,
+                        "Wireless ADB startup timed out",
+                        cancelled
+                    )
+                } catch (e: Exception) {
+                    handle?.close()
+                    lastError = e
+                    Log.w(TAG, "Wireless ADB startScrcpy attempt ${attempt + 1} failed: ${e.message}")
+                }
+                // Tear down potentially stale TLS state or wedged libadb streams before retry.
+                stopActiveServer()
+                runCatching { adb().disconnect() }
+                if (attempt == 0) delay(200L)
             }
+            val lines = snapshotServerLines()
+            val err = lastError ?: IOException("Wireless ADB startup failed")
+            val code = ScrcpyDiagnostics.classifyException(err, lines)
+            throw ScrcpyStartException(code, err.message ?: code.wire, err)
         }
 
-    private fun openServer(config: ScrcpyVideoConfig): ScrcpySessionHandle {
+    private suspend fun openServer(config: ScrcpyVideoConfig): ScrcpySessionHandle {
         val scidHex = "%08x".format(rng.nextInt(0x7FFF_FFFE) + 1)
         val cmd = ScrcpyProtocol.buildShellCommand(
             ScrcpyProtocol.DEFAULT_SERVER_PATH, scidHex, BuildConfig.SCRCPY_VERSION, config
         )
-        activeServerStream = adb().openStream("shell:$cmd")
+        clearServerLines()
+        val serverStream = openStreamBounded("shell:$cmd", 3_000L)
+        activeServerStream = serverStream
+        startServerOutputDrain(serverStream)
+
         var video: AdbStream? = null
         var control: AdbStream? = null
         try {
+            // Let app_process initialize and bind its abstract socket before polling so adbd does
+            // not fire rapid sub-millisecond A_CLSE rejections into libadb's AdbConnection.open().
+            for (step in 0 until 5) {
+                if (serverExited.get()) break
+                delay(50L)
+            }
+            if (serverExited.get()) {
+                val lines = snapshotServerLines()
+                throw ScrcpyStartException(
+                    ScrcpyDiagnostics.classifyLines(lines),
+                    "scrcpy-server exited before sockets opened"
+                )
+            }
             val dest = "localabstract:scrcpy_$scidHex"
             val videoStream = openLocalAbstractWithRetry(dest).also { video = it }
             val controlStream = openLocalAbstractWithRetry(dest).also { control = it }
@@ -424,18 +502,67 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
         }
     }
 
-    private fun openLocalAbstractWithRetry(dest: String): AdbStream {
+    private suspend fun openLocalAbstractWithRetry(dest: String): AdbStream {
         var lastErr: IOException? = null
-        val start = System.nanoTime()
-        while (System.nanoTime() - start < 6_000_000_000L) {
+        val deadlineMs = SystemClock.elapsedRealtime() + 5_500L
+        while (SystemClock.elapsedRealtime() < deadlineMs) {
+            if (serverExited.get()) {
+                val lines = snapshotServerLines()
+                throw ScrcpyStartException(
+                    ScrcpyDiagnostics.classifyLines(lines),
+                    "scrcpy-server exited while waiting for $dest"
+                )
+            }
             try {
-                return adb().openStream(dest)
+                return openStreamBounded(dest, 1_500L)
+            } catch (e: ScrcpyStartException) {
+                // Bounded open timeout indicates a wedged libadb wait(); abort to reset TLS & retry cleanly.
+                throw e
             } catch (e: IOException) {
                 lastErr = e
-                Thread.sleep(60)
+                delay(120L)
             }
         }
-        throw IOException("Timed out opening screen stream", lastErr)
+        val lines = snapshotServerLines()
+        val code = if (lines.isNotEmpty()) ScrcpyDiagnostics.classifyLines(lines)
+            else ScrcpyDiagnosticCode.SOCKET_TIMEOUT
+        throw ScrcpyStartException(code, "Timed out opening screen stream", lastErr)
+    }
+
+    private fun clearServerLines() {
+        serverExited.set(false)
+        synchronized(serverOutputLock) {
+            recentServerLines.clear()
+        }
+    }
+
+    private fun snapshotServerLines(): List<String> = synchronized(serverOutputLock) {
+        recentServerLines.toList()
+    }
+
+    private fun startServerOutputDrain(stream: AdbStream) {
+        thread(isDaemon = true, name = "pl-adb-scrcpy-log") {
+            try {
+                stream.openInputStream().bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
+                    lines.forEach { raw ->
+                        val line = raw.trim().take(200)
+                        if (line.isNotEmpty()) {
+                            Log.i(TAG, "[scrcpy] $line")
+                            synchronized(serverOutputLock) {
+                                if (recentServerLines.size >= 20) recentServerLines.removeFirst()
+                                recentServerLines.addLast(line)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Stream closed normally on shutdown or server exit.
+            } finally {
+                if (activeServerStream === stream) {
+                    serverExited.set(true)
+                }
+            }
+        }
     }
 
     private fun stopActiveServer() {

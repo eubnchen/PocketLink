@@ -16,6 +16,8 @@ final class H264DisplayEngine {
     private var awaitingKeyframe = true
 
     var onRequestVideoReset: (() -> Void)?
+    var onFrameRendered: ((_ isKeyFrame: Bool, _ width: Int, _ height: Int) -> Void)?
+    var onDisplayStatus: ((_ status: String, _ error: String?) -> Void)?
 
     init() {
         displayLayer.videoGravity = .resizeAspect
@@ -25,10 +27,11 @@ final class H264DisplayEngine {
     func flushAndAwaitKeyframe() {
         decodeQueue.async { [weak self] in
             guard let self else { return }
+            // Keep flush strictly serialized on decodeQueue with enqueue() so a delayed
+            // main-thread flush can never wipe out the sole keyframe of a static screen.
+            self.displayLayer.sampleBufferRenderer.flush()
             self.awaitingKeyframe = true
-            DispatchQueue.main.async {
-                self.displayLayer.sampleBufferRenderer.flush()
-            }
+            self.onDisplayStatus?("flushed", nil)
         }
     }
 
@@ -52,6 +55,9 @@ final class H264DisplayEngine {
         if parameterSetsChanged || formatDescription == nil {
             if let sps = cachedSps, let pps = cachedPps {
                 formatDescription = createFormatDescription(sps: sps, pps: pps)
+                if formatDescription == nil {
+                    onDisplayStatus?("format_failed", "sps_pps")
+                }
                 awaitingKeyframe = true
             }
         }
@@ -67,20 +73,46 @@ final class H264DisplayEngine {
 
         let renderer = displayLayer.sampleBufferRenderer
         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding {
+            let errCode: String
+            if let err = renderer.error as NSError? {
+                errCode = "\(err.domain):\(err.code)"
+            } else {
+                errCode = "requires_flush"
+            }
             renderer.flush()
             awaitingKeyframe = true
+            onDisplayStatus?("failed", errCode)
             onRequestVideoReset?()
             guard frame.isKeyFrame else { return }
             awaitingKeyframe = false
         }
 
         guard let sampleBuffer = createSampleBuffer(avccData: frame.avccData, formatDescription: formatDesc) else {
+            onDisplayStatus?("sample_failed", nil)
             return
         }
 
         if renderer.isReadyForMoreMediaData {
             renderer.enqueue(sampleBuffer)
+        } else if frame.isKeyFrame {
+            // Never silently drop a keyframe on a static screen when the queue was momentarily full.
+            renderer.flush()
+            renderer.enqueue(sampleBuffer)
+        } else {
+            awaitingKeyframe = true
+            return
         }
+
+        if renderer.status == .failed {
+            let errCode = (renderer.error as NSError?).map { "\($0.domain):\($0.code)" } ?? "enqueue_failed"
+            renderer.flush()
+            awaitingKeyframe = true
+            onDisplayStatus?("failed", errCode)
+            onRequestVideoReset?()
+            return
+        }
+
+        onFrameRendered?(frame.isKeyFrame, frame.width, frame.height)
     }
 
     private func createFormatDescription(sps: Data, pps: Data) -> CMVideoFormatDescription? {

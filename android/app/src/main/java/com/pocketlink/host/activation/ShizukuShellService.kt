@@ -97,17 +97,27 @@ class ShizukuShellService : IShellBridge.Stub() {
             val proc = pb.start()
             scrcpyProcess = proc
 
+            val recentLogs = ArrayDeque<String>(16)
             thread(isDaemon = true, name = "scrcpy-stdout") {
                 runCatching {
                     proc.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { line -> Log.i(TAG, "[scrcpy] $line") }
+                        lines.forEach { raw ->
+                            val line = raw.trim().take(200)
+                            if (line.isNotEmpty()) {
+                                Log.i(TAG, "[scrcpy] $line")
+                                synchronized(recentLogs) {
+                                    if (recentLogs.size >= 16) recentLogs.removeFirst()
+                                    recentLogs.addLast(line)
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             val socketName = "scrcpy_$scidHex"
-            val videoLocal = connectLocalSocketWithRetry(socketName, proc)
-            val controlLocal = connectLocalSocketWithRetry(socketName, proc)
+            val videoLocal = connectLocalSocketWithRetry(socketName, proc, recentLogs)
+            val controlLocal = connectLocalSocketWithRetry(socketName, proc, recentLogs)
 
             val videoTcp = Socket(InetAddress.getLoopbackAddress(), loopbackPort).apply {
                 tcpNoDelay = true
@@ -137,12 +147,19 @@ class ShizukuShellService : IShellBridge.Stub() {
         }
     }
 
-    private fun connectLocalSocketWithRetry(socketName: String, proc: Process): LocalSocket {
+    private fun connectLocalSocketWithRetry(
+        socketName: String,
+        proc: Process,
+        recentLogs: ArrayDeque<String>
+    ): LocalSocket {
         var lastEx: Exception? = null
         val deadline = System.currentTimeMillis() + 5_000L
         while (System.currentTimeMillis() < deadline) {
             if (!proc.isAlive) {
-                throw IllegalStateException("scrcpy-server exited prematurely (code=${proc.exitValue()})")
+                val summary = synchronized(recentLogs) {
+                    ScrcpyDiagnostics.classifyLines(recentLogs.toList()).wire
+                }
+                throw IllegalStateException("scrcpy-server exited prematurely (code=${proc.exitValue()}, detail=$summary)")
             }
             try {
                 val ls = LocalSocket()

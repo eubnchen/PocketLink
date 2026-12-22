@@ -27,6 +27,9 @@ private final class AuthenticatedVideoFeed: @unchecked Sendable {
     var monitor: RemoteFrameMonitor?
     var assembler = H264StreamReassembler()
     var awaitingFrame = true
+    var chunksReceived = 0
+    var framesAssembled = 0
+    var keyframesAssembled = 0
 }
 
 struct ReadOnlyPicture {
@@ -83,6 +86,7 @@ final class WebRtcController: NSObject, ObservableObject {
     @Published private(set) var pictureStage = PictureStage.waiting
     @Published private(set) var pictureIssue: String?
     @Published private(set) var repairingPicture = false
+    @Published private(set) var diagnostics = SessionDiagnostics()
     private var coordinatedVideo = false
     @Published private(set) var reference: ReadOnlyPicture?
     @Published private(set) var dismissRequest: String?
@@ -125,7 +129,27 @@ final class WebRtcController: NSObject, ObservableObject {
 
         displayEngine.onRequestVideoReset = { [weak self] in
             Task { @MainActor in
-                self?.refreshVideo()
+                guard let self, self.dcAuthenticated, self.state == .streaming else { return }
+                self.diagnostics.record("display_req_reset", at: self.uptime)
+                self.requestVideoReset()
+            }
+        }
+
+        displayEngine.onFrameRendered = { [weak self] isKeyFrame, width, height in
+            Task { @MainActor in
+                self?.didRenderPrimaryFrame(isKeyFrame: isKeyFrame, width: width, height: height)
+            }
+        }
+
+        displayEngine.onDisplayStatus = { [weak self] status, error in
+            Task { @MainActor in
+                guard let self else { return }
+                self.diagnostics.displayStatus = SessionDiagnostics.sanitizeToken(status)
+                if let error {
+                    let clean = SessionDiagnostics.sanitizeToken(error)
+                    self.diagnostics.lastDisplayError = clean
+                    self.diagnostics.record("display_\(status):\(clean)", at: self.uptime)
+                }
             }
         }
 
@@ -170,6 +194,7 @@ final class WebRtcController: NSObject, ObservableObject {
     private func beginTransport() {
         guard running else { return }
         sessionId = UUID().uuidString.lowercased()
+        diagnostics.reset(at: uptime)
         state = .connecting(retries.attempts == 0 ? "正在连接信令服务…" : "正在重新建立加密连接…")
         health.negotiating(at: uptime)
         openSignal()
@@ -263,6 +288,9 @@ final class WebRtcController: NSObject, ObservableObject {
         videoQueue.async { [feed, displayEngine] in
             feed.channel = nil
             feed.assembler = H264StreamReassembler()
+            feed.chunksReceived = 0
+            feed.framesAssembled = 0
+            feed.keyframesAssembled = 0
             displayEngine.flushAndAwaitKeyframe()
         }
     }
@@ -312,8 +340,11 @@ final class WebRtcController: NSObject, ObservableObject {
             changeVideo(to: level, message: "正在恢复画面", restart: true)
         case .pictureUnavailable:
             repairingPicture = false
-            pictureIssue = pictureStage.failure
-        case .retry: recover("连接响应超时")
+            pictureIssue = friendlyPictureIssue(fallback: pictureStage.failure)
+            diagnostics.record("picture_unavailable:\(pictureStage.rawValue)", at: uptime)
+        case .retry:
+            diagnostics.record("health_retry", at: uptime)
+            recover("连接响应超时")
         }
     }
 
@@ -420,7 +451,85 @@ final class WebRtcController: NSObject, ObservableObject {
                     self.receivePicture(event)
                 }
             }
+            monitor.onStatus = { [weak self] status in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.monitorID == id else { return }
+                    let clean = SessionDiagnostics.sanitizeToken(status)
+                    if self.diagnostics.monitorStatus != clean {
+                        self.diagnostics.monitorStatus = clean
+                        if clean != "ok" {
+                            self.diagnostics.record("monitor_\(clean)", at: self.uptime)
+                        }
+                    }
+                }
+            }
             feed.monitor = monitor
+        }
+    }
+
+    private func didRenderPrimaryFrame(isKeyFrame: Bool, width: Int, height: Int) {
+        guard dcAuthenticated, state == .streaming else { return }
+        diagnostics.framesRendered += 1
+        diagnostics.displayStatus = "rendering"
+        if screen.waitingForPicture {
+            diagnostics.record("first_frame \(width)x\(height)\(isKeyFrame ? " idr" : "")", at: uptime)
+            if !screen.black && !lastPictureWasProtected {
+                receivedPicture()
+                reference = nil
+                screen.decodedPicture(black: false)
+                finishTrustedSwipeIfReady()
+            }
+        }
+    }
+
+    func refreshDiagnostics() {
+        diagnostics.route = telemetry.route
+        diagnostics.lockState = screen.lock?.rawValue ?? "legacy"
+        diagnostics.screenOn = screen.screenOn
+        diagnostics.waitingForPicture = screen.waitingForPicture
+        diagnostics.black = screen.black
+        videoQueue.async { [weak self, feed] in
+            let chunks = feed.chunksReceived
+            let assembled = feed.framesAssembled
+            let idrs = feed.keyframesAssembled
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.diagnostics.chunksReceived = chunks
+                self.diagnostics.framesAssembled = assembled
+                self.diagnostics.keyframesAssembled = idrs
+            }
+        }
+    }
+
+    func formattedDiagnosticsSummary() -> String {
+        var snapshot = diagnostics
+        snapshot.route = telemetry.route
+        snapshot.lockState = screen.lock?.rawValue ?? "legacy"
+        snapshot.screenOn = screen.screenOn
+        snapshot.waitingForPicture = screen.waitingForPicture
+        snapshot.black = screen.black
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.8"
+        return snapshot.formattedSummary(appVersion: version)
+    }
+
+    private func friendlyPictureIssue(fallback: String) -> String {
+        switch diagnostics.hostDetail {
+        case "adb_not_connected", "activation_required":
+            return "安卓无线调试未连接，请确认无线调试已开启并保持配对。"
+        case "adb_open_timeout", "socket_timeout":
+            return "安卓无线调试通道响应超时（\(diagnostics.hostDetail)），请点重新启动画面或重开无线调试。"
+        case "jar_probe_failed", "jar_verify_failed":
+            return "安卓投屏组件校验失败（\(diagnostics.hostDetail)），请点重新启动画面。"
+        case "permission_denied":
+            return "安卓系统拒绝投屏权限（permission_denied），请确认已开启「USB 调试（安全设置）」。"
+        case "encoder_error", "display_error":
+            return "安卓编码器初始化失败（\(diagnostics.hostDetail)），可降低画质后重试。"
+        case "first_frame_timeout":
+            return "安卓已启动投屏但超时未出首帧（first_frame_timeout），请尝试亮屏或重试。"
+        case "scrcpy_exited":
+            return "安卓投屏进程提前退出（scrcpy_exited），请点重新启动画面或查看连接诊断。"
+        default:
+            return fallback
         }
     }
 
@@ -835,6 +944,7 @@ final class WebRtcController: NSObject, ObservableObject {
             Task { @MainActor in
                 guard let self, let pc, self.peerConnection === pc else { return }
                 self.telemetry.route = path
+                self.diagnostics.route = path
             }
         }
     }
@@ -989,6 +1099,10 @@ final class WebRtcController: NSObject, ObservableObject {
             dcAuthenticated = true
             coordinatedVideo = obj["videoReady"] as? Bool == true
             health.authenticated(at: uptime)
+            diagnostics.record(
+                "auth_ok lock=\(SessionDiagnostics.sanitizeToken(obj["lockState"] as? String)) on=\(obj["screenOn"] as? Bool ?? false)",
+                at: uptime
+            )
             updateLock(obj["lockState"] as? String, screenOn: obj["screenOn"] as? Bool)
             videoQueue.async { [feed, videoChannel] in feed.channel = videoChannel }
             configureMonitor()
@@ -1005,6 +1119,7 @@ final class WebRtcController: NSObject, ObservableObject {
                 videoQueue.async { [weak self] in
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.sessionId == id, self.dcAuthenticated else { return }
+                        self.diagnostics.record("video_ready", at: self.uptime)
                         self.sendControlJson(["t": "video_ready"])
                     }
                 }
@@ -1015,6 +1130,15 @@ final class WebRtcController: NSObject, ObservableObject {
             startTelemetryPing()
 
         case "video_stage":
+            let backend = SessionDiagnostics.sanitizeToken(obj["backend"] as? String)
+            if !backend.isEmpty { diagnostics.backend = backend }
+            if let raw = obj["stage"] as? String {
+                let cleanStage = SessionDiagnostics.sanitizeToken(raw)
+                if !cleanStage.isEmpty && diagnostics.hostStage != cleanStage {
+                    diagnostics.hostStage = cleanStage
+                    diagnostics.record("stage:\(cleanStage)", at: uptime)
+                }
+            }
             guard coordinatedVideo, screen.waitingForPicture, pictureIssue == nil,
                   let identifier = obj["stage"] as? String,
                   let stage = PictureStage(rawValue: identifier),
@@ -1093,9 +1217,18 @@ final class WebRtcController: NSObject, ObservableObject {
             telemetry.battery = (obj["battery"] as? Int) ?? telemetry.battery
             telemetry.charging = (obj["charging"] as? Bool) ?? telemetry.charging
             telemetry.screenOn = (obj["screenOn"] as? Bool) ?? telemetry.screenOn
+            if let sent = obj["framesSent"] as? Int { diagnostics.hostFramesSent = sent }
+            if let ksent = obj["keyframesSent"] as? Int { diagnostics.hostKeyframesSent = ksent }
+            let pongBackend = SessionDiagnostics.sanitizeToken(obj["backend"] as? String)
+            if !pongBackend.isEmpty { diagnostics.backend = pongBackend }
 
         case "host_error", "video_ended":
             let code = obj["code"] as? String
+            let detail = SessionDiagnostics.sanitizeToken(obj["detail"] as? String)
+            let errBackend = SessionDiagnostics.sanitizeToken(obj["backend"] as? String)
+            if !errBackend.isEmpty { diagnostics.backend = errBackend }
+            if !detail.isEmpty { diagnostics.hostDetail = detail }
+            diagnostics.record("\(type):\(detail.isEmpty ? (code ?? "ended") : detail)", at: uptime)
             if code == "video_start_failed" || type == "video_ended" {
                 // Never leave input enabled against the last displayed frame.
                 if screen.black || lastPictureWasProtected {
@@ -1130,6 +1263,7 @@ extension WebRtcController: SignalingClientDelegate {
     func signalingDidOpen() {
         guard running else { return }
         signalOnline = true
+        diagnostics.record("sig_open", at: uptime)
         if !dcAuthenticated { state = .connecting("信令已连接，正在确认手机状态…") }
     }
 
@@ -1278,19 +1412,31 @@ extension WebRtcController: RTCPeerConnectionDelegate, RTCDataChannelDelegate {
         let rawData = buffer.data
         if label == "video" {
             videoQueue.async { [weak self] in
-                guard let self, self.feed.channel === dataChannel,
-                      let frame = self.feed.assembler.ingestChunk(rawData) else { return }
-                if self.feed.awaitingFrame, self.feed.monitor != nil, !frame.isConfig {
+                guard let self, self.feed.channel === dataChannel else { return }
+                self.feed.chunksReceived += 1
+                guard let frame = self.feed.assembler.ingestChunk(rawData) else { return }
+                if !frame.isConfig {
+                    self.feed.framesAssembled += 1
+                    if frame.isKeyFrame { self.feed.keyframesAssembled += 1 }
+                }
+                if self.feed.awaitingFrame, !frame.isConfig {
                     self.feed.awaitingFrame = false
+                    let chunks = self.feed.chunksReceived
+                    let assembled = self.feed.framesAssembled
+                    let idrs = self.feed.keyframesAssembled
                     Task { @MainActor in
-                        guard self.videoChannel === dataChannel, self.dcAuthenticated,
-                              self.screen.waitingForPicture, self.pictureIssue == nil else { return }
-                        self.pictureStage = .decoding
+                        guard self.videoChannel === dataChannel, self.dcAuthenticated else { return }
+                        self.diagnostics.chunksReceived = chunks
+                        self.diagnostics.framesAssembled = assembled
+                        self.diagnostics.keyframesAssembled = idrs
+                        if self.screen.waitingForPicture, self.pictureIssue == nil {
+                            self.pictureStage = .decoding
+                        }
                     }
                 }
+                self.displayEngine.enqueue(frame: frame)
                 self.feed.monitor?.ingest(frame, sps: self.feed.assembler.latestSps,
                                           pps: self.feed.assembler.latestPps)
-                self.displayEngine.enqueue(frame: frame)
                 if frame.width > 0 && frame.height > 0 {
                     Task { @MainActor in
                         guard self.videoChannel === dataChannel, self.dcAuthenticated else { return }

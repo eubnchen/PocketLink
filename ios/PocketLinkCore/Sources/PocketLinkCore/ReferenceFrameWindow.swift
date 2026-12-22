@@ -4,14 +4,14 @@ import Foundation
 /// Assumes the video-range Y plane (black = 16) and ignores narrow system edges.
 public enum FrameLuminance {
     @inlinable
-    public static func isBlack(width: Int, height: Int, sample: (Int, Int) -> UInt8) -> Bool? {
+    public static func isBlack(width: Int, height: Int, threshold: UInt8 = 21, sample: (Int, Int) -> UInt8) -> Bool? {
         guard (64...4096).contains(width), (64...4096).contains(height) else { return nil }
         // This grid samples roughly 4,300 pixels. Stop early on ordinary content.
         var outliers = 0
         let rows = stride(from: height / 20, to: height - height / 20, by: max(1, height / 80))
         let columns = stride(from: width / 30, to: width - width / 30, by: max(1, width / 64))
         for row in rows {
-            for x in columns where sample(x, row) > 21 {
+            for x in columns where sample(x, row) > threshold {
                 outliers += 1
                 if outliers > 4 { return false }
             }
