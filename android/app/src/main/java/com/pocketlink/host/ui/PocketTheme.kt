@@ -27,10 +27,10 @@ private val LiquidLight = lightColorScheme(
     secondary = Color(0xFF14B87A), onSecondary = Color.White,
     secondaryContainer = Color(0xFFD5F7E8), onSecondaryContainer = Color(0xFF09422C),
     tertiary = Color(0xFFD97706), error = Color(0xFFE0314B),
-    background = Color(0xFFEDF3FA), onBackground = Color(0xFF101622),
-    surface = Color(0xDEFFFFFF), onSurface = Color(0xFF101622),
-    surfaceContainerHigh = Color(0xF0FFFFFF),
-    surfaceVariant = Color(0xCCE5EDF7), onSurfaceVariant = Color(0xFF4F5D73),
+    background = Color(0xFFE9EEF4), onBackground = Color(0xFF101622),
+    surface = Color(0xE0FFFFFF), onSurface = Color(0xFF101622),
+    surfaceContainerHigh = Color(0xF2FFFFFF),
+    surfaceVariant = Color(0xCCE3ECF6), onSurfaceVariant = Color(0xFF4F5D73),
     outline = Color(0xFF7B8AA3), outlineVariant = Color(0x99FFFFFF)
 )
 
@@ -39,10 +39,10 @@ private val LiquidDark = darkColorScheme(
     secondary = Color(0xFF34D89B), onSecondary = Color(0xFF062519),
     secondaryContainer = Color(0xFF143C30), onSecondaryContainer = Color(0xFFC8FBE6),
     tertiary = Color(0xFFFFB24D), error = Color(0xFFFF6678),
-    background = Color(0xFF080D18), onBackground = Color(0xFFF2F6FF),
-    surface = Color(0xCC131C2E), onSurface = Color(0xFFF2F6FF),
-    surfaceContainerHigh = Color(0xE01A253B),
-    surfaceVariant = Color(0xB81E2B44), onSurfaceVariant = Color(0xFFA2B1C8),
+    background = Color(0xFF080B12), onBackground = Color(0xFFF2F6FF),
+    surface = Color(0xCC131B2B), onSurface = Color(0xFFF2F6FF),
+    surfaceContainerHigh = Color(0xE01A2438),
+    surfaceVariant = Color(0xB81E2A40), onSurfaceVariant = Color(0xFFA2B1C8),
     outline = Color(0xFF5D6E8A), outlineVariant = Color(0x40FFFFFF)
 )
 
@@ -70,39 +70,39 @@ internal fun PocketTheme(content: @Composable () -> Unit) {
                 val h = size.height
                 val baseGrad = Brush.linearGradient(
                     colors = if (night) {
-                        listOf(Color(0xFF070C17), Color(0xFF0C1426), Color(0xFF070B14))
+                        listOf(Color(0xFF080B12), Color(0xFF0D1422), Color(0xFF080B12))
                     } else {
-                        listOf(Color(0xFFEFF4FC), Color(0xFFE6EFFA), Color(0xFFEEF6F9))
+                        listOf(Color(0xFFE9EEF4), Color(0xFFE4ECF4), Color(0xFFEDF2F7))
                     },
                     start = Offset.Zero,
                     end = Offset(w, h)
                 )
                 val cyanBloom = Brush.radialGradient(
                     colors = listOf(
-                        (if (night) Color(0xFF2896FF) else Color(0xFF56CCFF))
-                            .copy(alpha = if (night) 0.22f else 0.30f),
+                        (if (night) Color(0xFF38A4F2) else Color(0xFF34B8DC))
+                            .copy(alpha = if (night) 0.28f else 0.28f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.14f, h * 0.10f),
-                    radius = w * 0.95f
+                    center = Offset(w * 0.36f, h * 0.24f),
+                    radius = w * 0.86f
                 )
                 val indigoBloom = Brush.radialGradient(
                     colors = listOf(
-                        (if (night) Color(0xFF6B5BFF) else Color(0xFF8C84FF))
-                            .copy(alpha = if (night) 0.20f else 0.22f),
+                        (if (night) Color(0xFF7058F5) else Color(0xFF7E6CD4))
+                            .copy(alpha = if (night) 0.22f else 0.20f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.90f, h * 0.34f),
-                    radius = w * 0.88f
+                    center = Offset(w * 0.78f, h * 0.42f),
+                    radius = w * 0.82f
                 )
                 val mintBloom = Brush.radialGradient(
                     colors = listOf(
-                        (if (night) Color(0xFF1FD494) else Color(0xFF4BE3AC))
-                            .copy(alpha = if (night) 0.16f else 0.24f),
+                        (if (night) Color(0xFF22D4A0) else Color(0xFF18364A))
+                            .copy(alpha = if (night) 0.20f else 0.14f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.24f, h * 0.86f),
-                    radius = w * 0.85f
+                    center = Offset(w * 0.48f, h * 0.68f),
+                    radius = w * 0.88f
                 )
                 onDrawBehind {
                     drawRect(baseGrad)

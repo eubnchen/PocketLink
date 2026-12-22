@@ -192,6 +192,7 @@ struct RemoteControlView: View {
                         connected: controller.state == .streaming,
                         hasNotifications: !controller.notifications.isEmpty,
                         haptics: settings.hapticFeedbackEnabled,
+                        appearance: settings.ballAppearance,
                         home: { navigateFromBall(.home) },
                         recents: { navigateFromBall(.recents) },
                         menu: {

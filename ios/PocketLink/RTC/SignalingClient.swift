@@ -13,6 +13,11 @@ struct VideoQualityPreset: Equatable, Hashable {
     let bitrate: Int
     let maxFps: Int
 
+    var compactLabel: String {
+        let mbps = max(1, bitrate / 1_000_000)
+        return "\(maxSize)p · \(mbps)M"
+    }
+
     static let presets: [VideoQualityPreset] = [
         VideoQualityPreset(label: "省流 720p · 2M", maxSize: 720, bitrate: 2_000_000, maxFps: 30),
         VideoQualityPreset(label: "均衡 1080p · 4M", maxSize: 1080, bitrate: 4_000_000, maxFps: 60),

@@ -1,88 +1,347 @@
 import SwiftUI
 
-/// iOS 27-inspired Liquid Glass palette & translucent optical primitives (iOS 17+ compatible).
+/// iOS 27 optical frosted liquid glass palette & translucent primitives (iOS 17+ compatible).
 enum DashboardInk {
     static let ink = Color(red: 0.08, green: 0.10, blue: 0.14)
     static let graphite = Color(red: 0.36, green: 0.40, blue: 0.48)
-    static let green = Color(red: 0.11, green: 0.80, blue: 0.54)
-    static let cyan = Color(red: 0.16, green: 0.68, blue: 0.98)
-    static let indigo = Color(red: 0.42, green: 0.44, blue: 0.98)
-    static let coral = Color(red: 1.00, green: 0.34, blue: 0.42)
-    static let amber = Color(red: 1.00, green: 0.65, blue: 0.18)
+    static let green = Color(red: 0.16, green: 0.84, blue: 0.58)
+    static let cyan = Color(red: 0.24, green: 0.74, blue: 0.98)
+    static let indigo = Color(red: 0.44, green: 0.48, blue: 0.96)
+    static let coral = Color(red: 1.00, green: 0.36, blue: 0.44)
+    static let amber = Color(red: 1.00, green: 0.66, blue: 0.24)
     static let paper = Color(white: 0.98)
 }
 
-/// Luminous ambient backdrop that gives translucent Liquid Glass surfaces depth and color to refract.
+enum OpticalTilePalette {
+    case emerald
+    case cobalt
+    case amber
+    case slate
+}
+
+/// Smoky optical spine backdrop providing rich luminance contrast behind frosted liquid glass cards.
 struct DashboardBackdrop: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let dark = scheme == .dark
         ZStack {
-            LinearGradient(
-                colors: dark
-                    ? [Color(red: 0.03, green: 0.05, blue: 0.10), Color(red: 0.06, green: 0.08, blue: 0.15), Color(red: 0.03, green: 0.04, blue: 0.08)]
-                    : [Color(red: 0.92, green: 0.95, blue: 0.99), Color(red: 0.88, green: 0.92, blue: 0.98), Color(red: 0.93, green: 0.96, blue: 0.98)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            (dark
+                ? Color(red: 0.032, green: 0.044, blue: 0.072)
+                : Color(red: 0.914, green: 0.934, blue: 0.958))
+
             GeometryReader { geo in
                 let w = geo.size.width
                 let h = geo.size.height
                 ZStack {
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    (dark ? DashboardInk.cyan : Color(red: 0.38, green: 0.78, blue: 1.0))
-                                        .opacity(dark ? 0.24 : 0.34),
-                                    .clear
-                                ],
-                                center: .center,
-                                startRadius: 8,
-                                endRadius: max(w, 320) * 0.62
+                    if dark {
+                        // Luminous optical spine for OLED dark mode
+                        Ellipse()
+                            .fill(
+                                RadialGradient(
+                                    colors: [
+                                        Color(red: 0.28, green: 0.70, blue: 0.94).opacity(0.42),
+                                        Color(red: 0.52, green: 0.40, blue: 0.96).opacity(0.22),
+                                        .clear
+                                    ],
+                                    center: .center,
+                                    startRadius: 10,
+                                    endRadius: max(w, 340) * 0.62
+                                )
                             )
-                        )
-                        .frame(width: max(w, 320) * 1.15, height: max(w, 320) * 1.15)
-                        .position(x: w * 0.16, y: h * 0.10)
+                            .frame(width: w * 0.92, height: h * 0.46)
+                            .rotationEffect(.degrees(-6))
+                            .position(x: w * 0.48, y: h * 0.27)
+                            .blur(radius: 26)
 
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    (dark ? DashboardInk.indigo : Color(red: 0.56, green: 0.54, blue: 1.0))
-                                        .opacity(dark ? 0.22 : 0.26),
-                                    .clear
-                                ],
-                                center: .center,
-                                startRadius: 8,
-                                endRadius: max(w, 320) * 0.58
+                        Ellipse()
+                            .fill(
+                                RadialGradient(
+                                    colors: [
+                                        Color(red: 0.16, green: 0.84, blue: 0.64).opacity(0.32),
+                                        Color(red: 0.92, green: 0.44, blue: 0.64).opacity(0.20),
+                                        .clear
+                                    ],
+                                    center: .center,
+                                    startRadius: 10,
+                                    endRadius: max(w, 340) * 0.58
+                                )
                             )
-                        )
-                        .frame(width: max(w, 320) * 1.05, height: max(w, 320) * 1.05)
-                        .position(x: w * 0.88, y: h * 0.32)
+                            .frame(width: w * 0.88, height: h * 0.44)
+                            .rotationEffect(.degrees(-4))
+                            .position(x: w * 0.56, y: h * 0.68)
+                            .blur(radius: 30)
+                    } else {
+                        // Mist-light smoky obsidian & teal optical refraction spine
+                        Ellipse()
+                            .fill(
+                                RadialGradient(
+                                    colors: [
+                                        Color(red: 0.05, green: 0.08, blue: 0.13).opacity(0.76),
+                                        Color(red: 0.09, green: 0.22, blue: 0.33).opacity(0.46),
+                                        .clear
+                                    ],
+                                    center: .center,
+                                    startRadius: 8,
+                                    endRadius: max(w, 340) * 0.46
+                                )
+                            )
+                            .frame(width: w * 0.62, height: h * 0.40)
+                            .rotationEffect(.degrees(-7))
+                            .position(x: w * 0.49, y: h * 0.28)
+                            .blur(radius: 24)
 
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    (dark ? DashboardInk.green : Color(red: 0.34, green: 0.90, blue: 0.70))
-                                        .opacity(dark ? 0.16 : 0.26),
-                                    .clear
-                                ],
-                                center: .center,
-                                startRadius: 8,
-                                endRadius: max(w, 320) * 0.56
+                        Ellipse()
+                            .fill(
+                                RadialGradient(
+                                    colors: [
+                                        Color(red: 0.04, green: 0.07, blue: 0.11).opacity(0.80),
+                                        Color(red: 0.14, green: 0.52, blue: 0.66).opacity(0.38),
+                                        .clear
+                                    ],
+                                    center: .center,
+                                    startRadius: 8,
+                                    endRadius: max(w, 340) * 0.46
+                                )
                             )
-                        )
-                        .frame(width: max(w, 320) * 1.0, height: max(w, 320) * 1.0)
-                        .position(x: w * 0.28, y: h * 0.84)
+                            .frame(width: w * 0.62, height: h * 0.42)
+                            .rotationEffect(.degrees(-5))
+                            .position(x: w * 0.52, y: h * 0.68)
+                            .blur(radius: 26)
+
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [Color(red: 0.28, green: 0.78, blue: 0.92).opacity(0.44), .clear],
+                                    center: .center,
+                                    startRadius: 4,
+                                    endRadius: max(w, 340) * 0.42
+                                )
+                            )
+                            .frame(width: w * 0.72, height: w * 0.72)
+                            .position(x: w * 0.24, y: h * 0.44)
+                            .blur(radius: 24)
+
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [Color(red: 0.64, green: 0.50, blue: 0.90).opacity(0.32), .clear],
+                                    center: .center,
+                                    startRadius: 4,
+                                    endRadius: max(w, 340) * 0.40
+                                )
+                            )
+                            .frame(width: w * 0.68, height: w * 0.68)
+                            .position(x: w * 0.80, y: h * 0.40)
+                            .blur(radius: 24)
+                    }
                 }
             }
             .accessibilityHidden(true)
         }
         .allowsHitTesting(false)
         .ignoresSafeArea()
+    }
+}
+
+/// Deep frosted optical hero squircle card used on the device carousel & notification/settings panels.
+private struct OpticalHeroGlassModifier: ViewModifier {
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(Color(red: 0.11, green: 0.15, blue: 0.21).opacity(0.62))
+                    shape.fill(
+                        RadialGradient(
+                            colors: [Color(red: 0.20, green: 0.26, blue: 0.35).opacity(0.65), .clear],
+                            center: UnitPoint(x: 0.16, y: 0.12),
+                            startRadius: 4,
+                            endRadius: 230
+                        )
+                    )
+                    shape.fill(
+                        RadialGradient(
+                            colors: [Color(red: 0.56, green: 0.44, blue: 0.64).opacity(0.40), .clear],
+                            center: UnitPoint(x: 0.88, y: 0.52),
+                            startRadius: 4,
+                            endRadius: 210
+                        )
+                    )
+                    shape.fill(
+                        RadialGradient(
+                            colors: [Color(red: 0.30, green: 0.62, blue: 0.74).opacity(0.40), .clear],
+                            center: UnitPoint(x: 0.48, y: 0.98),
+                            startRadius: 4,
+                            endRadius: 210
+                        )
+                    )
+                    // Crisp top-down specular optical rim
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.56),
+                                Color.white.opacity(0.24),
+                                Color.white.opacity(0.36)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+                }
+                .shadow(color: Color(red: 0.04, green: 0.07, blue: 0.13).opacity(0.26), radius: 24, y: 12)
+            }
+    }
+}
+
+/// Iridescent frosted optical squircle tile (matching hero card continuous rounded corners).
+private struct OpticalTileGlassModifier: ViewModifier {
+    let radius: CGFloat
+    let palette: OpticalTilePalette
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    paletteGradient(in: shape)
+                    // Specular inner upper edge highlight
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.24), .clear, Color.white.opacity(0.08)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.68),
+                                Color.white.opacity(0.26),
+                                Color.white.opacity(0.46)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+                }
+                .shadow(color: Color(red: 0.04, green: 0.08, blue: 0.14).opacity(0.20), radius: 18, y: 9)
+            }
+    }
+
+    @ViewBuilder
+    private func paletteGradient(in shape: RoundedRectangle) -> some View {
+        switch palette {
+        case .emerald:
+            ZStack {
+                shape.fill(Color(red: 0.10, green: 0.21, blue: 0.26).opacity(0.72))
+                shape.fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.18, green: 0.86, blue: 0.62).opacity(0.84),
+                            Color(red: 0.20, green: 0.65, blue: 0.64).opacity(0.54),
+                            Color(red: 0.10, green: 0.20, blue: 0.26).opacity(0.45)
+                        ],
+                        center: UnitPoint(x: 0.50, y: 0.06),
+                        startRadius: 6,
+                        endRadius: 190
+                    )
+                )
+            }
+        case .cobalt:
+            ZStack {
+                shape.fill(Color(red: 0.18, green: 0.23, blue: 0.36).opacity(0.74))
+                shape.fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.30, green: 0.39, blue: 0.64).opacity(0.88),
+                            Color(red: 0.44, green: 0.50, blue: 0.72).opacity(0.62),
+                            Color(red: 0.58, green: 0.66, blue: 0.82).opacity(0.46)
+                        ],
+                        center: UnitPoint(x: 0.50, y: 0.08),
+                        startRadius: 6,
+                        endRadius: 195
+                    )
+                )
+            }
+        case .amber:
+            ZStack {
+                shape.fill(Color(red: 0.34, green: 0.18, blue: 0.16).opacity(0.74))
+                shape.fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 1.00, green: 0.64, blue: 0.26).opacity(0.88),
+                            Color(red: 0.86, green: 0.44, blue: 0.34).opacity(0.68),
+                            Color(red: 0.52, green: 0.30, blue: 0.28).opacity(0.55)
+                        ],
+                        center: UnitPoint(x: 0.50, y: 0.92),
+                        startRadius: 6,
+                        endRadius: 190
+                    )
+                )
+            }
+        case .slate:
+            ZStack {
+                shape.fill(Color(red: 0.16, green: 0.20, blue: 0.27).opacity(0.74))
+                shape.fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0.36, green: 0.44, blue: 0.54).opacity(0.65),
+                            Color(red: 0.18, green: 0.23, blue: 0.30).opacity(0.52)
+                        ],
+                        center: UnitPoint(x: 0.50, y: 0.12),
+                        startRadius: 6,
+                        endRadius: 185
+                    )
+                )
+            }
+        }
+    }
+}
+
+/// Floating iOS 27 Liquid Glass icon-only dock container.
+private struct LiquidGlassDockModifier: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        let shape = Capsule()
+        content
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(
+                        LinearGradient(
+                            colors: dark
+                                ? [Color.white.opacity(0.20), Color(red: 0.07, green: 0.09, blue: 0.15).opacity(0.58)]
+                                : [Color.white.opacity(0.80), Color(red: 0.92, green: 0.95, blue: 0.98).opacity(0.54)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: dark
+                                ? [Color.white.opacity(0.36), Color.white.opacity(0.14), Color.white.opacity(0.26)]
+                                : [Color.white.opacity(0.96), Color.white.opacity(0.55), Color.white.opacity(0.86)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+                }
+                .shadow(
+                    color: Color.black.opacity(dark ? 0.52 : 0.16),
+                    radius: dark ? 22 : 18,
+                    y: 10
+                )
+            }
     }
 }
 
@@ -104,7 +363,7 @@ private struct LiquidGlassCardModifier: ViewModifier {
                         LinearGradient(
                             colors: dark
                                 ? [Color.white.opacity(0.12), Color.white.opacity(0.03)]
-                                : [Color.white.opacity(0.72), Color.white.opacity(0.32)],
+                                : [Color.white.opacity(0.76), Color.white.opacity(0.42)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -118,12 +377,11 @@ private struct LiquidGlassCardModifier: ViewModifier {
                             )
                         )
                     }
-                    // Subtle upper-edge specular reflection
                     shape.strokeBorder(
                         LinearGradient(
                             colors: dark
                                 ? [Color.white.opacity(0.36), Color.white.opacity(0.08), Color.white.opacity(0.18)]
-                                : [Color.white.opacity(0.95), Color.white.opacity(0.32), Color.white.opacity(0.72)],
+                                : [Color.white.opacity(0.95), Color.white.opacity(0.36), Color.white.opacity(0.74)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
@@ -131,7 +389,7 @@ private struct LiquidGlassCardModifier: ViewModifier {
                     )
                 }
                 .shadow(
-                    color: Color.black.opacity(dark ? (elevated ? 0.44 : 0.28) : (elevated ? 0.09 : 0.05)),
+                    color: Color.black.opacity(dark ? (elevated ? 0.44 : 0.28) : (elevated ? 0.10 : 0.05)),
                     radius: elevated ? 20 : 12,
                     y: elevated ? 10 : 6
                 )
@@ -153,8 +411,8 @@ private struct LiquidGlassCapsuleModifier: ViewModifier {
                     shape.fill(
                         LinearGradient(
                             colors: dark
-                                ? [Color.white.opacity(0.14), Color.white.opacity(0.04)]
-                                : [Color.white.opacity(0.78), Color.white.opacity(0.38)],
+                                ? [Color.white.opacity(0.16), Color.white.opacity(0.04)]
+                                : [Color.white.opacity(0.82), Color.white.opacity(0.46)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -162,7 +420,7 @@ private struct LiquidGlassCapsuleModifier: ViewModifier {
                     if let tint {
                         shape.fill(
                             LinearGradient(
-                                colors: [tint.opacity(dark ? 0.34 : 0.22), tint.opacity(dark ? 0.14 : 0.08)],
+                                colors: [tint.opacity(dark ? 0.34 : 0.20), tint.opacity(dark ? 0.14 : 0.07)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
@@ -171,15 +429,15 @@ private struct LiquidGlassCapsuleModifier: ViewModifier {
                     shape.strokeBorder(
                         LinearGradient(
                             colors: dark
-                                ? [Color.white.opacity(0.38), Color.white.opacity(0.10), Color.white.opacity(0.22)]
-                                : [Color.white.opacity(0.96), Color.white.opacity(0.38), Color.white.opacity(0.74)],
+                                ? [Color.white.opacity(0.38), Color.white.opacity(0.12), Color.white.opacity(0.24)]
+                                : [Color.white.opacity(0.96), Color.white.opacity(0.44), Color.white.opacity(0.76)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
                         lineWidth: 1
                     )
                 }
-                .shadow(color: Color.black.opacity(dark ? 0.30 : 0.07), radius: 10, y: 5)
+                .shadow(color: Color.black.opacity(dark ? 0.30 : 0.08), radius: 10, y: 5)
             }
     }
 }
@@ -208,6 +466,18 @@ struct LiquidGlassPressStyle: ButtonStyle {
 }
 
 extension View {
+    func opticalHeroGlass(radius: CGFloat = 36) -> some View {
+        modifier(OpticalHeroGlassModifier(radius: radius))
+    }
+
+    func opticalTileGlass(radius: CGFloat = 34, palette: OpticalTilePalette) -> some View {
+        modifier(OpticalTileGlassModifier(radius: radius, palette: palette))
+    }
+
+    func liquidGlassDock() -> some View {
+        modifier(LiquidGlassDockModifier())
+    }
+
     func liquidGlass(radius: CGFloat = 28, tint: Color? = nil, elevated: Bool = true) -> some View {
         modifier(LiquidGlassCardModifier(radius: radius, tint: tint, elevated: elevated))
     }
@@ -283,7 +553,6 @@ struct MistLandscape: View {
                         .frame(width: max(w, h) * 0.82, height: max(w, h) * 0.82)
                         .position(x: w * 0.18, y: h * 0.72)
 
-                    // Soft translucent glass ribbon waves
                     Canvas { context, size in
                         for idx in 0..<3 {
                             let shift = CGFloat(idx)

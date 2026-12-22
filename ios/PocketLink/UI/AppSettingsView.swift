@@ -2,6 +2,8 @@ import SwiftUI
 
 struct AppSettingsView: View {
     @ObservedObject var settings: AppSettingsStore
+    var embedded: Bool = false
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -11,99 +13,115 @@ struct AppSettingsView: View {
     @State private var showHomeGuide = false
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    accessSettings
-                    section("视频与清晰度", symbol: "rectangle.inset.filled") {
-                        Text("默认画面质量").font(.headline)
-                        qualityOptions
-                        Toggle("弱网时自动调整画质", isOn: $settings.adaptiveVideo)
-                        hint("网络持续拥堵时暂时降低画质，稳定后逐档恢复。你选择的画质是上限，可在远控快捷菜单中调整。")
+        Group {
+            if embedded {
+                settingsScrollBody
+            } else {
+                NavigationStack {
+                    settingsScrollBody
+                        .background { DashboardBackdrop() }
+                        .navigationTitle("设置")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { dismiss() }
+                                    .tint(.primary)
+                            }
+                        }
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showHomeGuide) {
+            HomeBallGuideOverlay(haptics: settings.hapticFeedbackEnabled) {
+                showHomeGuide = false
+            }
+            .background(Color.black.ignoresSafeArea())
+        }
+        .onDisappear {
+            verificationTask?.cancel()
+            verificationTask = nil
+        }
+    }
+
+    private var settingsScrollBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                accessSettings
+                section("视频与清晰度", symbol: "rectangle.inset.filled") {
+                    Text("默认画面质量").font(.headline)
+                    qualityOptions
+                    Toggle("弱网时自动调整画质", isOn: $settings.adaptiveVideo)
+                    hint("网络持续拥堵时暂时降低画质，稳定后逐档恢复。你选择的画质是上限，可在远控快捷菜单中调整。")
+                }
+                section("操控与交互", symbol: "hand.tap") {
+                    Text("远控操控栏风格").font(.headline)
+                    ForEach(RemoteHudStyle.allCases) { style in
+                        Button { settings.hudStyle = style } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: style == .floatingBall ? "circle.circle" : "dock.rectangle")
+                                Text(style.displayName)
+                                Spacer(minLength: 0)
+                                Image(systemName: settings.hudStyle == style ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(settings.hudStyle == style ? DashboardInk.green : .gray)
+                            }
+                            .font(.subheadline)
+                            .frame(minHeight: 34)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(settings.hudStyle == style ? .isSelected : [])
                     }
-                    section("操控与交互", symbol: "hand.tap") {
-                        Text("远控操控栏风格").font(.headline)
-                        ForEach(RemoteHudStyle.allCases) { style in
-                            Button { settings.hudStyle = style } label: {
-                                HStack(spacing: 9) {
-                                    Image(systemName: style == .floatingBall ? "circle.circle" : "dock.rectangle")
-                                    Text(style.displayName)
-                                    Spacer(minLength: 0)
-                                    Image(systemName: settings.hudStyle == style ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(settings.hudStyle == style ? DashboardInk.green : .gray)
-                                }
-                                .font(.subheadline)
-                                .frame(minHeight: 34)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(settings.hudStyle == style ? .isSelected : [])
-                        }
-                        if settings.hudStyle == .floatingBall {
-                            Button {
-                                showHomeGuide = true
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "hand.tap")
-                                        .foregroundStyle(DashboardInk.cyan)
-                                    Text("查看悬浮 Home 键操作引导")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    if settings.hudStyle == .floatingBall {
                         Divider().overlay(.primary.opacity(0.10))
-                        Toggle("自动同步安卓剪贴板到 iPhone", isOn: $settings.autoCopyRemoteClipboard)
-                        hint("关闭「自动同步剪贴板」时，收到手机复制的内容会在顶部轻提示，点击后再写入 iPhone 剪贴板，避免频繁弹出系统粘贴横幅。")
-                        Toggle("远控期间保持 iPhone 常亮", isOn: $settings.keepScreenAwake)
-                        Toggle("按键触感震动反馈", isOn: $settings.hapticFeedbackEnabled)
-                    }
-                    section("连接与安全特性", symbol: "checkmark.shield") {
-                        Label("不占用 iOS 系统 VPN，可与代理工具长期共存", systemImage: "network")
-                        Label("同 Wi-Fi 自动局域网 P2P 直连，跨网回落 Cloudflare TURN", systemImage: "bolt.horizontal.circle")
-                        Label("配对密钥仅存于本机 iOS 钥匙串，信令全程端到端加密", systemImage: "lock.shield")
-                    }
-                    section("关于", symbol: "info.circle") {
-                        HStack {
-                            Text("版本")
-                            Spacer()
-                            Text("PocketLink v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"))
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                        Text("悬浮 Home 键形态").font(.subheadline.weight(.semibold))
+                        ballAppearanceOptions
+                        hint("静置 2.5 秒自动半隐贴边，轻触即时唤醒，上拉呼出远控快捷面板。")
+                        Button {
+                            showHomeGuide = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "hand.tap")
+                                    .foregroundStyle(DashboardInk.cyan)
+                                Text("查看悬浮 Home 键操作引导")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
+                        .buttonStyle(.plain)
+                    }
+                    Divider().overlay(.primary.opacity(0.10))
+                    Toggle("自动同步安卓剪贴板到 iPhone", isOn: $settings.autoCopyRemoteClipboard)
+                    hint("关闭「自动同步剪贴板」时，收到手机复制的内容会在顶部轻提示，点击后再写入 iPhone 剪贴板，避免频繁弹出系统粘贴横幅。")
+                    Toggle("远控期间保持 iPhone 常亮", isOn: $settings.keepScreenAwake)
+                    Toggle("按键触感震动反馈", isOn: $settings.hapticFeedbackEnabled)
+                }
+                section("连接与安全特性", symbol: "checkmark.shield") {
+                    Label("不占用 iOS 系统 VPN，可与代理工具长期共存", systemImage: "network")
+                    Label("同 Wi-Fi 自动局域网 P2P 直连，跨网回落 Cloudflare TURN", systemImage: "bolt.horizontal.circle")
+                    Label("配对密钥仅存于本机 iOS 钥匙串，信令全程端到端加密", systemImage: "lock.shield")
+                }
+                section("关于", symbol: "info.circle") {
+                    HStack {
+                        Text("版本")
+                        Spacer()
+                        Text("PocketLink v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .padding(18)
-                .frame(maxWidth: 580)
-                .frame(maxWidth: .infinity)
             }
-            .background { DashboardBackdrop() }
-            .fullScreenCover(isPresented: $showHomeGuide) {
-                HomeBallGuideOverlay(haptics: settings.hapticFeedbackEnabled) {
-                    showHomeGuide = false
-                }
-                .background(Color.black.ignoresSafeArea())
-            }
-            .onDisappear {
-                verificationTask?.cancel()
-                verificationTask = nil
-            }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                        .tint(.primary)
-                }
-            }
+            .padding(.horizontal, 20)
+            .padding(.top, embedded ? 8 : 18)
+            .padding(.bottom, embedded ? 114 : 28)
+            .frame(maxWidth: 580)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -120,7 +138,7 @@ struct AppSettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .tint(DashboardInk.green)
                 .padding(18)
-                .liquidGlass(radius: 28)
+                .liquidGlass(radius: 30)
         }
     }
 
@@ -141,7 +159,7 @@ struct AppSettingsView: View {
                 }
             } else {
                 if protectionUpdated {
-                    Label("已更新。点「完成」后，轻点设备即可连接。", systemImage: "checkmark.circle.fill")
+                    Label("已更新。返回设备页后，轻点即可连接。", systemImage: "checkmark.circle.fill")
                         .font(.subheadline)
                 }
                 Toggle("仅在安卓锁屏时使用\(ControlAccess.name)", isOn: $settings.checkAndroidLock)
@@ -167,6 +185,50 @@ struct AppSettingsView: View {
             verificationTask = nil
             validationFailed = !success
             protectionUpdated = success
+        }
+    }
+
+    private var ballAppearanceOptions: some View {
+        HStack(spacing: 10) {
+            ForEach(FloatingBallAppearance.allCases) { option in
+                let selected = settings.ballAppearance == option
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+                        settings.ballAppearance = option
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: option.symbol)
+                            .font(.subheadline.weight(.semibold))
+                        Text(option.title)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(selected ? Color(red: 0.04, green: 0.16, blue: 0.10) : .primary)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background {
+                        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        if selected {
+                            shape.fill(
+                                LinearGradient(
+                                    colors: [Color(red: 0.62, green: 1.0, blue: 0.85), DashboardInk.green],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .overlay(shape.strokeBorder(.white.opacity(0.72), lineWidth: 1))
+                            .shadow(color: DashboardInk.green.opacity(0.30), radius: 8, y: 4)
+                        } else {
+                            shape.fill(.primary.opacity(0.06))
+                                .overlay(shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.75))
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
         }
     }
 

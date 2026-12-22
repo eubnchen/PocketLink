@@ -9,8 +9,29 @@ enum RemoteHudStyle: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .floatingBall: return "悬浮圆点（推荐，不遮挡画面）"
+        case .floatingBall: return "悬浮 Home 键（推荐，不遮挡画面）"
         case .bottomBar: return "底部快捷栏"
+        }
+    }
+}
+
+enum FloatingBallAppearance: String, CaseIterable, Identifiable {
+    case liquidOrb = "liquid_orb"
+    case edgePill = "edge_pill"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .liquidOrb: return "液态玻璃球"
+        case .edgePill: return "极简侧边玻璃条"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .liquidOrb: return "circle.circle"
+        case .edgePill: return "capsule.portrait"
         }
     }
 }
@@ -33,6 +54,9 @@ final class AppSettingsStore: ObservableObject {
         didSet { objectWillChange.send() }
     }
     @AppStorage("pl_hud_style") var hudStyleRaw: String = RemoteHudStyle.floatingBall.rawValue {
+        didSet { objectWillChange.send() }
+    }
+    @AppStorage("pl_ball_appearance") var ballAppearanceRaw: String = FloatingBallAppearance.liquidOrb.rawValue {
         didSet { objectWillChange.send() }
     }
 
@@ -72,5 +96,10 @@ final class AppSettingsStore: ObservableObject {
     var hudStyle: RemoteHudStyle {
         get { RemoteHudStyle(rawValue: hudStyleRaw) ?? .floatingBall }
         set { hudStyleRaw = newValue.rawValue }
+    }
+
+    var ballAppearance: FloatingBallAppearance {
+        get { FloatingBallAppearance(rawValue: ballAppearanceRaw) ?? .liquidOrb }
+        set { ballAppearanceRaw = newValue.rawValue }
     }
 }
