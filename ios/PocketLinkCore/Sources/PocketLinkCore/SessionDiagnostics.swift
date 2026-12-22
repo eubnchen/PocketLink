@@ -63,7 +63,7 @@ public struct SessionDiagnostics: Equatable, Sendable {
             (scalar.value >= 97 && scalar.value <= 122) || // a-z
             scalar == "_" || scalar == "-" || scalar == ":" || scalar == "."
         }
-        return String(String.UnicodeScalarView(filtered).prefix(40))
+        return String(filtered.prefix(40).map(Character.init))
     }
 
     public func formattedSummary(appVersion: String) -> String {
