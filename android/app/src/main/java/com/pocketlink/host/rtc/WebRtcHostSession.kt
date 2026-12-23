@@ -28,6 +28,7 @@ import com.pocketlink.host.service.LockClockSampler
 import com.pocketlink.host.service.LockState
 import com.pocketlink.host.service.ScreenGuard
 import com.pocketlink.host.service.UnlockResultStatus
+import com.pocketlink.host.service.NotificationBridgeService
 import com.pocketlink.host.service.NotificationRingBuffer
 import com.pocketlink.host.service.SyncedNotificationItem
 import kotlinx.coroutines.CoroutineScope
