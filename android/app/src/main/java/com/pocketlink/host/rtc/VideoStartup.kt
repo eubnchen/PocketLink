@@ -2,7 +2,7 @@ package com.pocketlink.host.rtc
 
 /** Only these known values cross the control channel. Never forward shell output. */
 enum class VideoStage(val wire: String, val label: String) {
-    CONNECTING("connecting", "正在与 iPhone 连接"),
+    CONNECTING("connecting", "正在与主控端连接"),
     PREPARING("preparing", "正在准备投屏"),
     WIRELESS("wireless", "正在启动无线调试投屏"),
     BRIDGE("shizuku", "正在启动 Shizuku 投屏"),

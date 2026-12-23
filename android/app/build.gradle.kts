@@ -61,8 +61,8 @@ android {
         applicationId = "com.pocketlink.host"
         minSdk = 30
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.9.0"
+        versionCode = 22
+        versionName = "2.0.0"
         resValue("string", "launcher_label", "PocketLink")
 
         buildConfigField("String", "SCRCPY_VERSION", "\"$scrcpyVersion\"")

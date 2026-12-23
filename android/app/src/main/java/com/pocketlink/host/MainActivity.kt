@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
                 configStore = app.configStore,
                 activationManager = app.activationManager,
                 autoUnlockVault = app.autoUnlockVault,
+                remoteStore = app.remoteStore,
                 onRequestNotificationPermission = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)

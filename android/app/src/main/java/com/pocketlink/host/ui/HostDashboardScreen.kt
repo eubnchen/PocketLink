@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -89,6 +91,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocketlink.host.activation.HyperOsChecklistState
+import com.pocketlink.host.controller.AppRoleMode
+import com.pocketlink.host.controller.PairedRemoteDevice
+import com.pocketlink.host.controller.PairedRemoteStore
+import com.pocketlink.host.controller.RemotePresenceState
 import com.pocketlink.host.crypto.HostIdentity
 import com.pocketlink.host.service.DashboardSnapshot
 import com.pocketlink.host.service.HostDashboard
@@ -115,7 +121,7 @@ private enum class HostMainTab {
     SETTINGS
 }
 
-private enum class HostHeroTheme(
+internal enum class HostHeroTheme(
     val base: Color,
     val upper: Color,
     val rightWash: Color,
@@ -152,10 +158,16 @@ private enum class HostHeroTheme(
             val idx = (deviceId.hashCode() and 0x7fffffff) % all.size
             return all[idx]
         }
+
+        fun forIndex(index: Int): HostHeroTheme {
+            val all = entries
+            val safe = ((index % all.size) + all.size) % all.size
+            return all[safe]
+        }
     }
 }
 
-private enum class OpticalCardTone {
+internal enum class OpticalCardTone {
     HERO,
     BATTERY_HIGH,
     BATTERY_MID,
@@ -173,6 +185,13 @@ internal fun HostDashboardScreen(
     activationReady: Boolean,
     activeBackendName: String,
     notifSyncEnabled: Boolean,
+    roleMode: AppRoleMode,
+    onRoleModeChange: (AppRoleMode) -> Unit,
+    remoteStore: PairedRemoteStore,
+    presenceStates: Map<String, RemotePresenceState>,
+    onConnectRemote: (PairedRemoteDevice) -> Unit,
+    onScanAddRemote: () -> Unit,
+    onPasteAddRemote: () -> Unit,
     onToggleService: () -> Unit,
     onOpenWizard: () -> Unit,
     onGrantListener: () -> Unit,
@@ -184,7 +203,11 @@ internal fun HostDashboardScreen(
     val night = LocalIsDarkTheme.current
     val snapshot by HostDashboard.state.collectAsStateWithLifecycle()
     val recentItems by NotificationRingBuffer.itemsFlow.collectAsStateWithLifecycle()
+    val remoteDevices by remoteStore.devices.collectAsStateWithLifecycle()
+    val remoteSnapshots by remoteStore.snapshots.collectAsStateWithLifecycle()
+    val controllerQuality by remoteStore.defaultQuality.collectAsStateWithLifecycle()
     var activeTab by rememberSaveable { mutableStateOf(HostMainTab.DEVICES) }
+    var selectedRemoteIdx by rememberSaveable { mutableIntStateOf(0) }
     var showClock by rememberSaveable { mutableStateOf(false) }
     var showQrSheet by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
@@ -199,8 +222,13 @@ internal fun HostDashboardScreen(
         }
     }
 
-    val hasUnreadDot = (notifSyncEnabled && checklist.notificationListenerEnabled && snapshot.notificationAccess &&
+    val hasHostUnread = (notifSyncEnabled && checklist.notificationListenerEnabled && snapshot.notificationAccess &&
         snapshot.notifications.isNotEmpty()) || recentItems.isNotEmpty()
+    val hasRemoteUnread = remoteDevices.any { dev ->
+        val snap = remoteSnapshots[dev.id]
+        snap?.notificationAccess == true && snap.notifications.isNotEmpty()
+    }
+    val hasUnreadDot = if (roleMode == AppRoleMode.CONTROLLER) hasRemoteUnread else hasHostUnread
 
     Box(Modifier.fillMaxSize()) {
         when (activeTab) {
@@ -212,7 +240,10 @@ internal fun HostDashboardScreen(
                     ) {
                         val fontScale = LocalDensity.current.fontScale
                         val narrowStack = maxWidth < 330.dp
-                        val compactScroll = narrowStack || maxHeight < 650.dp || fontScale > 1.20f
+                        val wideHeader = maxWidth >= 380.dp
+                        val hostUnconfigured = roleMode == AppRoleMode.HOST && identity.signalingUrl.isBlank()
+                        val compactScroll = roleMode == AppRoleMode.CONTROLLER || hostUnconfigured ||
+                            narrowStack || maxHeight < 650.dp || fontScale > 1.20f
                         val inset = if (maxWidth < 380.dp) 16.dp else 18.dp
 
                         val columnModifier = if (compactScroll) {
@@ -235,7 +266,7 @@ internal fun HostDashboardScreen(
                             modifier = columnModifier,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // Clean Header: PocketLink + Host pill (Settings lives in Tab 3 of the floating dock)
+                            // Unified Header: PocketLink + Sleek 2-Way Role Switcher + Scan button (Controller mode only)
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -243,29 +274,101 @@ internal fun HostDashboardScreen(
                             ) {
                                 Text(
                                     text = "PocketLink",
-                                    fontSize = 26.sp,
+                                    fontSize = 22.sp,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = (-0.8).sp,
-                                    color = MaterialTheme.colorScheme.onBackground
+                                    letterSpacing = (-0.7).sp,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1
                                 )
-                                Text(
-                                    text = tr("被控端", "Host"),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.85f))
-                                        .border(
-                                            1.dp,
-                                            Color.White.copy(alpha = if (night) 0.22f else 0.92f),
-                                            CircleShape
-                                        )
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                RoleSwitchPill(
+                                    roleMode = roleMode,
+                                    onSelect = onRoleModeChange
                                 )
                                 Spacer(Modifier.weight(1f))
+                                if (roleMode == AppRoleMode.CONTROLLER) {
+                                    Row(
+                                        modifier = Modifier
+                                            .height(34.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.78f else 0.90f))
+                                            .border(1.dp, Color.White.copy(alpha = if (night) 0.26f else 0.96f), CircleShape)
+                                            .clickable(role = Role.Button, onClick = onScanAddRemote)
+                                            .padding(horizontal = if (wideHeader) 11.dp else 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Add,
+                                            contentDescription = tr("扫码添加设备", "Scan QR"),
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        if (wideHeader) {
+                                            Text(
+                                                text = tr("扫码", "Scan"),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
+                            if (roleMode == AppRoleMode.CONTROLLER) {
+                                RemoteControllerHomeSection(
+                                    devices = remoteDevices,
+                                    snapshots = remoteSnapshots,
+                                    presenceStates = presenceStates,
+                                    defaultQuality = controllerQuality,
+                                    selectedIndex = selectedRemoteIdx,
+                                    onSelectedIndexChange = { selectedRemoteIdx = it },
+                                    isEn = isEn,
+                                    now = now,
+                                    onConnect = onConnectRemote,
+                                    onScanAdd = onScanAddRemote,
+                                    onPasteAdd = onPasteAddRemote,
+                                    onOpenAlertsTab = { activeTab = HostMainTab.NOTIFICATIONS },
+                                    onRenameDevice = { id, newName -> remoteStore.rename(id, newName) },
+                                    onRemoveDevice = { id -> remoteStore.remove(id) }
+                                )
+                            } else if (hostUnconfigured) {
+                                OpticalSurface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    tone = OpticalCardTone.HERO,
+                                    heroTheme = heroTheme,
+                                    radius = 36.dp,
+                                    padding = 24.dp,
+                                    fillMaxHeightContent = false
+                                ) {
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            tr("将本机设为被控端", "Set Up This Phone as Host"),
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            tr("当前手机尚未完成被控端配置。完成 4 步免弹窗向导后，可用 iPhone 或另一台安卓随时远程控制这台手机。",
+                                                "Host mode is not configured on this phone yet. Complete the 4-step wizard so iPhone or another Android can control it."),
+                                            fontSize = 12.5.sp,
+                                            color = Color.White.copy(alpha = 0.76f),
+                                            lineHeight = 19.sp
+                                        )
+                                        Button(
+                                            onClick = onOpenWizard,
+                                            shape = CircleShape,
+                                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                                        ) {
+                                            Text(tr("开始 4 步被控端向导", "Start 4-Step Host Wizard"), fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            } else {
                             // Hero Sculpted Optical Card (Per-device optical tone)
                             OpticalHeroCard(
                                 modifier = if (compactScroll) {
@@ -377,24 +480,37 @@ internal fun HostDashboardScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            }
                         }
                     }
                 }
             }
 
             HostMainTab.NOTIFICATIONS -> {
-                HostNotificationsTabScreen(
-                    deviceName = identity.deviceName,
-                    heroTheme = heroTheme,
-                    snapshot = snapshot,
-                    recentItems = recentItems,
-                    enabled = notifSyncEnabled,
-                    permission = checklist.notificationListenerEnabled,
-                    isEn = isEn,
-                    onToggleSync = onToggleNotifSync,
-                    onGrantListener = onGrantListener,
-                    onClearAll = { NotificationBridgeService.clearAllClearable() }
-                )
+                if (roleMode == AppRoleMode.CONTROLLER) {
+                    RemoteNotificationsTabScreen(
+                        devices = remoteDevices,
+                        snapshots = remoteSnapshots,
+                        presenceStates = presenceStates,
+                        selectedIndex = selectedRemoteIdx,
+                        onSelectedIndexChange = { selectedRemoteIdx = it },
+                        isEn = isEn,
+                        onClearCached = { id -> remoteStore.clearRemoteNotifications(id) }
+                    )
+                } else {
+                    HostNotificationsTabScreen(
+                        deviceName = identity.deviceName,
+                        heroTheme = heroTheme,
+                        snapshot = snapshot,
+                        recentItems = recentItems,
+                        enabled = notifSyncEnabled,
+                        permission = checklist.notificationListenerEnabled,
+                        isEn = isEn,
+                        onToggleSync = onToggleNotifSync,
+                        onGrantListener = onGrantListener,
+                        onClearAll = { NotificationBridgeService.clearAllClearable() }
+                    )
+                }
             }
 
             HostMainTab.SETTINGS -> {
@@ -419,6 +535,69 @@ internal fun HostDashboardScreen(
     }
     if (showClock) {
         ClockSheet(snapshot) { showClock = false }
+    }
+}
+
+@Composable
+private fun RoleSwitchPill(
+    roleMode: AppRoleMode,
+    onSelect: (AppRoleMode) -> Unit
+) {
+    val night = LocalIsDarkTheme.current
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.84f))
+            .border(1.dp, Color.White.copy(alpha = if (night) 0.22f else 0.94f), CircleShape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RolePillSegment(
+            label = tr("本机被控", "Host"),
+            selected = roleMode == AppRoleMode.HOST,
+            onClick = { onSelect(AppRoleMode.HOST) }
+        )
+        RolePillSegment(
+            label = tr("远控他机", "Control"),
+            selected = roleMode == AppRoleMode.CONTROLLER,
+            onClick = { onSelect(AppRoleMode.CONTROLLER) }
+        )
+    }
+}
+
+@Composable
+private fun RolePillSegment(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val night = LocalIsDarkTheme.current
+    val bg = when {
+        selected && night -> Color.White.copy(alpha = 0.22f)
+        selected -> Color(0xFF131D2E)
+        else -> Color.Transparent
+    }
+    val fg = when {
+        selected -> Color.White
+        night -> Color.White.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1
+        )
     }
 }
 
@@ -601,7 +780,7 @@ private fun HostNotificationsTabScreen(
                     )
                     Text(
                         when {
-                            !enabled -> tr("已关闭 · 打开后自动同步至 iPhone", "Off · Enable to sync alerts to iPhone")
+                            !enabled -> tr("已关闭 · 打开后自动同步至主控端", "Off · Enable to sync alerts to controller")
                             !permission -> tr("需要授予系统通知使用权", "Grant Android Notification Access")
                             else -> tr("已开启 · 实时同步最近 20 条通知", "Active · Syncs recent 20 alerts")
                         },
@@ -790,7 +969,7 @@ private fun WidgetPair(
  * with thick milky-white inner edge bloom and zero orbital arc clutter.
  */
 @Composable
-private fun OpticalSurface(
+internal fun OpticalSurface(
     modifier: Modifier,
     tone: OpticalCardTone,
     heroTheme: HostHeroTheme = HostHeroTheme.OCEAN,
@@ -979,7 +1158,7 @@ private fun OpticalSurface(
 
 /** Crisp glowing 5×7 LED dot-matrix numeral view matching the iOS optical capsules 1:1. */
 @Composable
-private fun OpticalDotMatrixText(
+internal fun OpticalDotMatrixText(
     text: String,
     dotSize: Dp = 3.2.dp,
     spacing: Dp = 1.2.dp,
@@ -1233,7 +1412,7 @@ private fun OpticalHeroCard(
 }
 
 @Composable
-private fun OpticalUsageBezierCurve(
+internal fun OpticalUsageBezierCurve(
     weekSec: List<Long>,
     selectedDay: Int,
     modifier: Modifier
@@ -1554,7 +1733,7 @@ private fun StandbyOpticalCard(
 
     val statusText = when {
         live -> "Live · ${formatLocalizedDuration(uptime, isEn)}"
-        state.videoStage != null -> tr("iPhone · 连接中", "iPhone · Connecting")
+        state.videoStage != null -> tr("主控端 · 连接中", "Controller · Connecting")
         online -> tr("已在线 · 低功耗", "Online · Idle")
         running -> state.signalingStatus
         else -> tr("待机未开启", "Standby Off")
@@ -1717,8 +1896,8 @@ private fun ClockSheet(data: DashboardSnapshot, onDismiss: () -> Unit) {
         ) {
             Text(tr("锁屏时钟", "Lock Clock"), fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                tr("开启后，仅在 iPhone 已连接并显示锁屏时，自动截取锁屏上方的日期与时间区域，同步给已配对的 iPhone。",
-                    "When enabled, captures the top lock-screen clock area only while connected and syncs it to your paired iPhone."),
+                tr("开启后，仅在主控端已连接并显示锁屏时，自动截取锁屏上方的日期与时间区域，同步给已配对的主控端。",
+                    "When enabled, captures the top lock-screen clock area only while connected and syncs it to your paired controller."),
                 fontSize = 14.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

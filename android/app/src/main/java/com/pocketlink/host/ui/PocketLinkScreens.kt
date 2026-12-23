@@ -1,7 +1,9 @@
 package com.pocketlink.host.ui
 
+import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -82,9 +84,21 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.zxing.client.android.Intents
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.pocketlink.host.BuildConfig
 import com.pocketlink.host.activation.ActivationManager
 import com.pocketlink.host.activation.HyperOsChecklistState
+import com.pocketlink.host.controller.AppRoleMode
+import com.pocketlink.host.controller.PairedRemoteDevice
+import com.pocketlink.host.controller.PairedRemoteStore
+import com.pocketlink.host.controller.PairingParseResult
+import com.pocketlink.host.controller.PairingUriParser
+import com.pocketlink.host.controller.RemoteHudStyle
+import com.pocketlink.host.controller.RemotePresenceMonitor
+import com.pocketlink.host.controller.RemoteVideoPreset
 import com.pocketlink.host.crypto.AutoUnlockPinValidator
 import com.pocketlink.host.crypto.AutoUnlockVault
 import com.pocketlink.host.crypto.HostConfigStore
@@ -131,6 +145,7 @@ fun PocketLinkRootScreen(
     configStore: HostConfigStore,
     activationManager: ActivationManager,
     autoUnlockVault: AutoUnlockVault,
+    remoteStore: PairedRemoteStore,
     onRequestNotificationPermission: () -> Unit
 ) {
     val context = LocalContext.current
@@ -138,9 +153,19 @@ fun PocketLinkRootScreen(
     val scope = rememberCoroutineScope()
 
     var identity by remember { mutableStateOf(configStore.loadOrCreateIdentity()) }
+    val roleMode by remoteStore.roleMode.collectAsStateWithLifecycle()
+    val remoteDevices by remoteStore.devices.collectAsStateWithLifecycle()
+    val presenceMonitor = remember { RemotePresenceMonitor(scope) }
+    val presenceStates by presenceMonitor.states.collectAsStateWithLifecycle()
+    var activeRemoteTarget by remember { mutableStateOf<PairedRemoteDevice?>(null) }
+
     var route by remember {
         mutableStateOf(
-            if (configStore.isOnboardingCompleted() && identity.signalingUrl.isNotBlank()) {
+            if (configStore.isOnboardingCompleted() &&
+                (identity.signalingUrl.isNotBlank() ||
+                    remoteStore.roleMode.value == AppRoleMode.CONTROLLER ||
+                    remoteStore.devices.value.isNotEmpty())
+            ) {
                 RootRoute.HOME
             } else {
                 RootRoute.ONBOARDING
@@ -165,8 +190,90 @@ fun PocketLinkRootScreen(
         }
     }
 
+    fun importRemotePairingUri(raw: String) {
+        val isEn = languageMode.resolvesToEnglish()
+        when (val res = PairingUriParser.parse(raw)) {
+            is PairingParseResult.Error -> {
+                Toast.makeText(context, if (isEn) res.messageEn else res.messageZh, Toast.LENGTH_LONG).show()
+            }
+            is PairingParseResult.Success -> {
+                if (res.device.id.equals(identity.deviceId, ignoreCase = true)) {
+                    Toast.makeText(
+                        context,
+                        if (isEn) "Cannot pair this device with itself. Scan another Android host."
+                        else "不能添加本机自身，请扫描另一台安卓被控端的配对码。",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return
+                }
+                remoteStore.upsert(res.device)
+                remoteStore.setRoleMode(AppRoleMode.CONTROLLER)
+                Toast.makeText(
+                    context,
+                    if (isEn) "Added ${res.device.name}" else "已添加设备：${res.device.name}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val remoteQrScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val isEn = languageMode.resolvesToEnglish()
+        if (result.originalIntent?.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false) == true) {
+            Toast.makeText(
+                context,
+                if (isEn) "Grant Camera permission in system settings, or paste the pairing link."
+                else "请在系统设置中允许相机权限，或直接从剪贴板粘贴配对码。",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            result.contents?.let { importRemotePairingUri(it) }
+        }
+    }
+
+    fun launchRemoteQrScan() {
+        val isEn = languageMode.resolvesToEnglish()
+        remoteQrScanner.launch(
+            ScanOptions()
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt(if (isEn) "Scan PocketLink host pairing QR" else "请对准被控端手机的 PocketLink 配对码")
+                .setBeepEnabled(false)
+                .setBarcodeImageEnabled(false)
+                .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
+        )
+    }
+
+    fun pasteRemotePairing() {
+        val isEn = languageMode.resolvesToEnglish()
+        val cm = context.getSystemService(ClipboardManager::class.java)
+        val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString().orEmpty()
+        if (text.isBlank()) {
+            Toast.makeText(
+                context,
+                if (isEn) "Copy a pocketlink://pair link first." else "请先复制被控端的配对链接，再点粘贴。",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            importRemotePairingUri(text)
+        }
+    }
+
     LaunchedEffect(Unit) {
         refreshDeviceStatus()
+    }
+
+    LaunchedEffect(remoteDevices, roleMode, activeRemoteTarget) {
+        if (activeRemoteTarget != null) {
+            presenceMonitor.suspendAll()
+        } else if (roleMode == AppRoleMode.CONTROLLER && remoteDevices.isNotEmpty()) {
+            presenceMonitor.resumeAndSync(remoteDevices)
+        } else {
+            presenceMonitor.suspendAll()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { presenceMonitor.suspendAll() }
     }
 
     // Auto-recheck permissions & activation whenever returning from Android System Settings
@@ -174,6 +281,11 @@ fun PocketLinkRootScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshDeviceStatus()
+                if (activeRemoteTarget == null && roleMode == AppRoleMode.CONTROLLER && remoteDevices.isNotEmpty()) {
+                    presenceMonitor.resumeAndSync(remoteDevices)
+                }
+            } else if (event == Lifecycle.Event.ON_STOP) {
+                presenceMonitor.suspendAll()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -182,7 +294,17 @@ fun PocketLinkRootScreen(
 
     PocketTheme(themeMode = themeMode) {
         CompositionLocalProvider(LocalAppEnglish provides languageMode.resolvesToEnglish()) {
-        when (route) {
+        val target = activeRemoteTarget
+        if (target != null) {
+            RemoteControlScreen(
+                device = target,
+                remoteStore = remoteStore,
+                onExit = {
+                    presenceMonitor.markOnline(target.id)
+                    activeRemoteTarget = null
+                }
+            )
+        } else when (route) {
             RootRoute.ONBOARDING -> OnboardingWizardScreen(
                 startStep = wizardStartStep,
                 configStore = configStore,
@@ -199,8 +321,14 @@ fun PocketLinkRootScreen(
                 },
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onRefreshStatus = { refreshDeviceStatus() },
+                onUseAsControllerOnly = {
+                    configStore.setOnboardingCompleted(true)
+                    remoteStore.setRoleMode(AppRoleMode.CONTROLLER)
+                    route = RootRoute.HOME
+                },
                 onFinish = {
                     configStore.setOnboardingCompleted(true)
+                    remoteStore.setRoleMode(AppRoleMode.HOST)
                     if (identity.signalingUrl.isNotBlank() && !serviceState.serviceRunning) {
                         HostServiceController.start(context)
                     }
@@ -215,10 +343,21 @@ fun PocketLinkRootScreen(
                 activationReady = activationReady,
                 activeBackendName = activeBackendName,
                 notifSyncEnabled = notifSyncEnabled,
+                roleMode = roleMode,
+                onRoleModeChange = { next -> remoteStore.setRoleMode(next) },
+                remoteStore = remoteStore,
+                presenceStates = presenceStates,
+                onConnectRemote = { dev ->
+                    presenceMonitor.suspendAll()
+                    activeRemoteTarget = dev
+                },
+                onScanAddRemote = { launchRemoteQrScan() },
+                onPasteAddRemote = { pasteRemotePairing() },
                 onToggleService = {
                     if (serviceState.serviceRunning) {
                         HostServiceController.stop(context)
                     } else if (identity.signalingUrl.isBlank()) {
+                        wizardStartStep = 0
                         route = RootRoute.ONBOARDING
                     } else {
                         HostServiceController.start(context)
@@ -247,6 +386,7 @@ fun PocketLinkRootScreen(
                         configStore = configStore,
                         activationManager = activationManager,
                         autoUnlockVault = autoUnlockVault,
+                        remoteStore = remoteStore,
                         identity = identity,
                         notifSyncEnabled = notifSyncEnabled,
                         themeMode = themeMode,
@@ -285,6 +425,7 @@ fun PocketLinkRootScreen(
                 configStore = configStore,
                 activationManager = activationManager,
                 autoUnlockVault = autoUnlockVault,
+                remoteStore = remoteStore,
                 identity = identity,
                 notifSyncEnabled = notifSyncEnabled,
                 themeMode = themeMode,
@@ -355,10 +496,10 @@ internal fun PairingQrBottomSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(tr("iPhone 面对面扫码配对", "Pair iPhone via QR Code"), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text(tr("面对面扫码配对", "Pair via QR Code"), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
             Text(
-                text = tr("请用 iPhone 的 PocketLink 扫码。修改网址或口令后，已配对的 iPhone 也要重新扫。",
-                    "Scan this code with PocketLink on iPhone. Rescan if you change the Worker URL or passcode."),
+                text = tr("请用主控端（iPhone 或另一台安卓）的 PocketLink 扫码。修改网址或口令后，已配对的主控端也要重新扫。",
+                    "Scan this code with PocketLink on your controller (iPhone or Android). Rescan if you change the Worker URL or passcode."),
                 fontSize = 13.sp,
                 color = TextSecondary,
                 textAlign = TextAlign.Center
@@ -406,7 +547,7 @@ internal fun PairingQrBottomSheet(
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
             title = { Text(tr("重置配对密钥？", "Reset Pairing Key?")) },
-            text = { Text(tr("重置后已配对的 iPhone 会立刻断开，需要重新扫码才能连接。", "Paired iPhones will disconnect immediately and must rescan the QR code.")) },
+            text = { Text(tr("重置后已配对的主控端会立刻断开，需要重新扫码才能连接。", "Paired controllers will disconnect immediately and must rescan the QR code.")) },
             confirmButton = {
                 TextButton(onClick = {
                     showResetConfirm = false
@@ -428,7 +569,7 @@ private fun PairingStatus(service: HostServiceState, activationReady: Boolean) {
         !service.serviceRunning -> "待机未开启。请从主页开启远控待机。"
         !service.signalingConnected -> service.signalingStatus
         !activationReady -> "信令已在线。可先扫码，再回第 2 步激活远控权限。"
-        else -> "已在线，可以用 iPhone 扫码连接"
+        else -> "已在线，可用主控端（iPhone / 安卓）扫码连接"
     }
     Text(
         message,
@@ -602,6 +743,7 @@ private fun OnboardingWizardScreen(
     onIdentityUpdated: (HostIdentity) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRefreshStatus: () -> Unit,
+    onUseAsControllerOnly: () -> Unit,
     onFinish: () -> Unit
 ) {
     val context = LocalContext.current
@@ -686,9 +828,39 @@ private fun OnboardingWizardScreen(
                 when (step) {
                     // STEP 1: Verify endpoint and passcode before storing them
                     0 -> {
-                        Text("连接信令服务", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(22.dp),
+                            border = BorderStroke(1.dp, AccentGreen.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    tr("只想用这台手机控制别的安卓设备？", "Only controlling another Android phone?"),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    tr("作为主控端使用时，无需配置信令服、无需开启无线调试，直接扫码即可远程控制其他设备。",
+                                        "Controller mode needs zero server or ADB setup — just scan another host's QR code to connect."),
+                                    fontSize = 12.5.sp,
+                                    color = TextSecondary,
+                                    lineHeight = 18.sp
+                                )
+                                Button(
+                                    onClick = onUseAsControllerOnly,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(tr("免配置 · 直接进入「远控他机」模式", "Skip Setup · Open Controller Mode"))
+                                }
+                            }
+                        }
+
+                        Text("或者：将本机配置为被控端", fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "iPhone 通过这个服务找到你的安卓手机。扫描部署时生成的配置码，或手动填写自己的 Cloudflare Worker 网址。",
+                            "主控端（iPhone 或另一台安卓）通过信令服务找到这台手机。扫描部署时生成的配置码，或手动填写 Cloudflare Worker 网址。",
                             fontSize = 14.sp, color = TextSecondary, lineHeight = 20.sp
                         )
                         Surface(
@@ -712,7 +884,7 @@ private fun OnboardingWizardScreen(
                         )
                         Text(
                             text = if (activationReady) "已完成一种方式，无需再操作另一种。"
-                                else "只选一种，让 iPhone 能看屏幕并操作手机。推荐用系统无线调试，无需安装 Shizuku。",
+                                else "只选一种，让主控端能看屏幕并操作本机。推荐用系统无线调试，无需安装 Shizuku。",
                             fontSize = 14.sp,
                             color = TextSecondary,
                             lineHeight = 20.sp
@@ -799,7 +971,7 @@ private fun OnboardingWizardScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
-                                                text = "小米澎湃 OS 如能看却点不动，检查开发者选项里的「USB 调试（安全设置）」。",
+                                                text = "部分机型如能看到画面却无法触控，请检查开发者选项里的「USB 调试（安全设置）」或「模拟点击」权限。",
                                                 fontSize = 12.sp,
                                                 color = AccentAmber,
                                                 modifier = Modifier.padding(10.dp)
@@ -942,7 +1114,7 @@ private fun OnboardingWizardScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "防止锁屏后系统杀掉 PocketLink 后台，确保你在外面随时用 iPhone 一键唤醒这台手机。",
+                            text = "防止锁屏后系统清理 PocketLink 后台，确保你在外面随时用主控端（iPhone / 安卓）一键唤醒这台手机。",
                             fontSize = 14.sp,
                             color = TextSecondary,
                             lineHeight = 20.sp
@@ -958,10 +1130,10 @@ private fun OnboardingWizardScreen(
 
                         WizardActionCard(
                             done = false,
-                            title = "2. 开启后台自启动（小米澎湃 OS）",
-                            subtitle = "跳转小米自启动管理，打开 PocketLink 开关即可",
+                            title = "2. 开启后台自启动（可选 · 视机型）",
+                            subtitle = "前往系统自启动或应用管理，允许 PocketLink 后台运行与自启动",
                             buttonText = "去开启",
-                            onClick = { activationManager.openHyperOsAutoStartSettings() }
+                            onClick = { activationManager.openAutoStartSettings() }
                         )
 
                         WizardActionCard(
@@ -990,13 +1162,13 @@ private fun OnboardingWizardScreen(
                         val qrBitmap = remember(pairingUri) { QrCodeBitmap.generate(pairingUri, 680) }
 
                         Text(
-                            text = "最后一步：iPhone 扫码配对",
+                            text = "最后一步：主控端扫码配对",
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
                         Text(
-                            text = "打开 iPhone 上的 PocketLink，点「扫码配对」。更改网址或口令后，已配对的 iPhone 也需要重新扫。",
+                            text = "打开主控端（iPhone 或另一台安卓）的 PocketLink，点「扫码配对」。更改网址或口令后，已配对的主控端也需要重新扫。",
                             fontSize = 14.sp,
                             color = TextSecondary,
                             lineHeight = 20.sp
@@ -1075,7 +1247,7 @@ private fun OnboardingWizardScreen(
                                     if (identity.signalingUrl.isNotBlank() &&
                                         (worker.url != identity.signalingUrl || worker.passcode != identity.accessPasscode)
                                     ) {
-                                        Toast.makeText(context, "连接配置已更新，请在第 4 步用 iPhone 重新扫码。", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, "连接配置已更新，请在第 4 步用主控端重新扫码。", Toast.LENGTH_LONG).show()
                                     }
                                     onIdentityUpdated(configStore.loadOrCreateIdentity())
                                     step = 1
@@ -1180,6 +1352,7 @@ private fun SettingsPageScreen(
     configStore: HostConfigStore,
     activationManager: ActivationManager,
     autoUnlockVault: AutoUnlockVault,
+    remoteStore: PairedRemoteStore,
     identity: HostIdentity,
     notifSyncEnabled: Boolean,
     themeMode: AppThemeMode,
@@ -1210,6 +1383,10 @@ private fun SettingsPageScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var showAutoUnlockSheet by remember { mutableStateOf(false) }
     val autoUnlockStatus by autoUnlockVault.status.collectAsState()
+    val controllerHudStyle by remoteStore.hudStyle.collectAsStateWithLifecycle()
+    val controllerQuality by remoteStore.defaultQuality.collectAsStateWithLifecycle()
+    val autoBiometric by remoteStore.autoBiometricUnlock.collectAsStateWithLifecycle()
+    val autoCopyClip by remoteStore.autoCopyRemoteClipboard.collectAsStateWithLifecycle()
     if (!embedded) {
         BackHandler(onBack = onBack)
     }
@@ -1329,9 +1506,9 @@ private fun SettingsPageScreen(
                         Text(tr("自动解锁", "Auto-Unlock"), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextPrimary)
                         Text(
                             text = when {
-                                autoUnlockStatus.ready -> tr("锁屏时可通过 iPhone 面容 ID 远程解锁", "Unlock remotely via iPhone Face ID when locked")
+                                autoUnlockStatus.ready -> tr("锁屏时可通过主控端生物识别远程解锁", "Unlock remotely via controller biometrics when locked")
                                 autoUnlockStatus.hasPin -> tr("已保存本机密码，当前处于关闭状态", "PIN stored locally, currently disabled")
-                                else -> tr("存入本机锁屏密码，支持 iPhone 面容 ID 异地解锁", "Store lock PIN locally for iPhone Face ID unlock")
+                                else -> tr("存入本机锁屏密码，支持主控端面容/指纹异地解锁", "Store lock PIN locally for remote biometric unlock")
                             },
                             fontSize = 12.sp,
                             color = TextSecondary
@@ -1364,7 +1541,7 @@ private fun SettingsPageScreen(
                     OutlinedTextField(
                         value = deviceName,
                         onValueChange = { deviceName = it },
-                        label = { Text(tr("在 iPhone 上显示的设备名", "Device name shown on iPhone")) },
+                        label = { Text(tr("在主控端显示的设备名", "Device name shown on controller")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1405,9 +1582,9 @@ private fun SettingsPageScreen(
                     }
                     Text(
                         text = if (isEn) {
-                            "Profile: ${QUALITY_PRESETS[selectedPresetIdx].summary} (adjustable from iPhone anytime)"
+                            "Profile: ${QUALITY_PRESETS[selectedPresetIdx].summary} (adjustable from controller anytime)"
                         } else {
-                            "当前参数：${QUALITY_PRESETS[selectedPresetIdx].summary}（iPhone 远控时也可随时切换）"
+                            "当前参数：${QUALITY_PRESETS[selectedPresetIdx].summary}（主控端远控时也可随时切换）"
                         },
                         fontSize = 12.sp,
                         color = TextSecondary
@@ -1445,7 +1622,7 @@ private fun SettingsPageScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(tr("轻量通知同步", "Notification Sync"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(tr("连接时向 iPhone 同步通知历史", "Sync active notifications to iPhone"), fontSize = 12.sp, color = TextSecondary)
+                            Text(tr("连接时向主控端同步通知历史", "Sync active notifications to controller"), fontSize = 12.sp, color = TextSecondary)
                         }
                         Switch(checked = notifSync, onCheckedChange = { notifSync = it })
                     }
@@ -1471,6 +1648,64 @@ private fun SettingsPageScreen(
                 }
             }
 
+            // Section 04: Controller Preferences (when controlling other Android devices)
+            Surface(
+                color = CardBg,
+                shape = RoundedCornerShape(28.dp),
+                border = BorderStroke(1.dp, BorderColor),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SettingHeading("04", tr("远控他机偏好（主控端）", "Controller Preferences"))
+                    Text(tr("远控交互方式", "Remote HUD Style"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            RemoteHudStyle.FULL_TOUCH to tr("全触屏手势", "Full-Touch"),
+                            RemoteHudStyle.FLOATING_BALL to tr("悬浮球", "Floating Orb"),
+                            RemoteHudStyle.BOTTOM_BAR to tr("底部工具栏", "Bottom Bar")
+                        ).forEach { (style, label) ->
+                            FilterChip(
+                                selected = controllerHudStyle == style,
+                                onClick = { remoteStore.setHudStyle(style) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Text(tr("远控默认画质", "Controller Stream Quality"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RemoteVideoPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = controllerQuality == preset,
+                                onClick = { remoteStore.setDefaultQuality(preset) },
+                                label = { Text(preset.compactLabel) }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(tr("锁屏时自动指纹 / 面容解锁", "Auto Biometric Unlock"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(tr("连接已配置密码的锁屏安卓时自动拉起本机验证", "Prompt biometrics automatically when target is locked"), fontSize = 12.sp, color = TextSecondary)
+                        }
+                        Switch(checked = autoBiometric, onCheckedChange = { remoteStore.setAutoBiometricUnlock(it) })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(tr("自动复制远端剪贴板", "Auto-Copy Remote Clipboard"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(tr("收到远端复制的文本时自动写入本机剪贴板", "Automatically copy received text to local clipboard"), fontSize = 12.sp, color = TextSecondary)
+                        }
+                        Switch(checked = autoCopyClip, onCheckedChange = { remoteStore.setAutoCopyRemoteClipboard(it) })
+                    }
+                }
+            }
+
             Button(
                 onClick = {
                     saving = true
@@ -1491,8 +1726,8 @@ private fun SettingsPageScreen(
                         configStore.setPreferredBackend(preferredBackend)
                         onSaved(configStore.loadOrCreateIdentity(), notifSync)
                         worker.hint = if (changed) {
-                            if (isEn) "Saved. Open the pairing QR on Home and rescan from iPhone."
-                            else "已保存。请回主页打开配对码，用 iPhone 重新扫码。"
+                            if (isEn) "Saved. Open the pairing QR on Home and rescan from controller."
+                            else "已保存。请回主页打开配对码，用主控端重新扫码。"
                         } else {
                             if (isEn) "Settings saved" else "设置已保存"
                         }
@@ -1543,14 +1778,14 @@ private fun SettingsPageScreen(
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
             title = { Text(tr("重置配对密钥？", "Reset Pairing Key?")) },
-            text = { Text(tr("重置后旧 iPhone 将立刻无法连接，需重新扫码。", "Existing paired iPhones will disconnect immediately and need to rescan.")) },
+            text = { Text(tr("重置后已配对的主控端将立刻无法连接，需重新扫码。", "Existing paired controllers will disconnect immediately and need to rescan.")) },
             confirmButton = {
                 TextButton(onClick = {
                     showResetConfirm = false
                     onResetPairing()
                     Toast.makeText(
                         context,
-                        if (isEn) "Pairing key reset. Rescan from iPhone." else "配对密钥已重置，请让 iPhone 重新扫码",
+                        if (isEn) "Pairing key reset. Rescan from controller." else "配对密钥已重置，请让主控端重新扫码",
                         Toast.LENGTH_LONG
                     ).show()
                 }) {
@@ -1604,7 +1839,7 @@ private fun AutoUnlockSettingsSheet(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(tr("自动解锁", "Auto-Unlock"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = if (status.ready) tr("已就绪 · 锁屏时由 iPhone 面容 ID 触发", "Ready · Triggered by iPhone Face ID when locked")
+                                text = if (status.ready) tr("已就绪 · 锁屏时由主控端生物识别触发", "Ready · Triggered by controller biometrics when locked")
                                 else tr("开启后可远程解锁锁屏手机", "Enable to unlock remotely when locked"),
                                 fontSize = 12.sp,
                                 color = TextSecondary
@@ -1680,8 +1915,8 @@ private fun AutoUnlockSettingsSheet(
             }
 
             Text(
-                text = tr("锁屏密码仅通过 Android Keystore 加密保存在这台安卓手机本地，永远不会上传服务器，也不会发给 iPhone。",
-                    "Your lock PIN is encrypted locally in Android Keystore—never uploaded to servers or sent to iPhone."),
+                text = tr("锁屏密码仅通过 Android Keystore 加密保存在这台安卓手机本地，永远不会上传服务器，也不会发给任何主控端。",
+                    "Your lock PIN is encrypted locally in Android Keystore—never uploaded to servers or sent to any controller."),
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 color = TextSecondary
@@ -1699,7 +1934,7 @@ private fun AutoUnlockSettingsSheet(
                 ) {
                     Icon(Icons.Default.Lock, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(16.dp))
                     Text(
-                        text = "安全约束：仅在安卓处于锁屏且 iPhone 通过面容 ID 验证后触发；解锁前校验系统锁屏窗口（避开 SIM 锁、防误触及支付页），每次连接最多尝试一次，失败自动停止避免锁机。",
+                        text = "安全约束：仅在本机处于锁屏且主控端通过生物识别（面容 / 指纹）验证后触发；解锁前校验系统锁屏窗口（避开 SIM 锁、防误触及支付页），每次连接最多尝试一次，失败自动停止避免锁机。",
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = TextPrimary
@@ -1805,7 +2040,7 @@ private fun AutoUnlockSettingsSheet(
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
             title = { Text("清除锁屏密码？") },
-            text = { Text("清除后将关闭自动解锁，iPhone 连接锁屏设备时不再自动解锁。") },
+            text = { Text("清除后将关闭自动解锁，主控端连接锁屏设备时不再自动解锁。") },
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirm = false

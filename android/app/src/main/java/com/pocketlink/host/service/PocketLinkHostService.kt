@@ -302,7 +302,7 @@ class PocketLinkHostService : Service() {
                 HostServiceController.update {
                     it.copy(streamingActive = false, videoStage = VideoStage.CONNECTING)
                 }
-                updateNotification("正在与 iPhone 建立连接…")
+                updateNotification("正在与主控端建立连接…")
                 sig.sendSessionReady(sessionId)
             } catch (cancelled: CancellationException) {
                 throw cancelled

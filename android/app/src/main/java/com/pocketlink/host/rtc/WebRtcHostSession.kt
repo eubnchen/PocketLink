@@ -94,7 +94,7 @@ class WebRtcHostSession(
         private var factory: PeerConnectionFactory? = null
 
         @Synchronized
-        private fun getFactory(context: Context): PeerConnectionFactory {
+        internal fun getFactory(context: Context): PeerConnectionFactory {
             factory?.let { return it }
             PeerConnectionFactory.initialize(
                 PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)

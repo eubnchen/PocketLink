@@ -35,7 +35,7 @@ fun WorkerConfigImport(onImport: (String, String) -> Unit) {
         val config = WorkerConfigPayload.parse(text)
         if (config == null) {
             error = if (text.trimStart().startsWith("pocketlink://pair")) {
-                "这是给 iPhone 扫的设备配对码。请使用部署信令服务时生成的配置码。"
+                "这是给主控端扫的设备配对码。请使用部署信令服务时生成的配置码。"
             } else {
                 "未识别到 PocketLink 配置。请扫描 Worker 配置码，或粘贴完整的配置链接。"
             }
