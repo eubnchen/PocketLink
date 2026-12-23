@@ -148,7 +148,8 @@ internal fun HostDashboardScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             val fontScale = LocalDensity.current.fontScale
-            val compactScroll = maxWidth < 330.dp || maxHeight < 630.dp || fontScale > 1.20f
+            val narrowStack = maxWidth < 330.dp
+            val compactScroll = narrowStack || maxHeight < 630.dp || fontScale > 1.20f
             val inset = if (maxWidth < 380.dp) 16.dp else 18.dp
 
             val columnModifier = if (compactScroll) {
@@ -244,10 +245,10 @@ internal fun HostDashboardScreen(
 
                 // Row 1: Dynamic Battery Optical Card + Cobalt Notification Optical Card
                 WidgetPair(
-                    stacked = compactScroll && maxWidth < 330.dp,
+                    stacked = compactScroll && narrowStack,
                     stackedCardHeight = 176.dp,
                     modifier = if (compactScroll) {
-                        if (maxWidth < 330.dp) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().height(178.dp)
+                        if (narrowStack) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().height(178.dp)
                     } else {
                         Modifier.fillMaxWidth().weight(0.98f)
                     },
@@ -274,10 +275,10 @@ internal fun HostDashboardScreen(
 
                 // Row 2: Standby Control + Permissions & Keep-Alive
                 WidgetPair(
-                    stacked = compactScroll && maxWidth < 330.dp,
+                    stacked = compactScroll && narrowStack,
                     stackedCardHeight = 168.dp,
                     modifier = if (compactScroll) {
-                        if (maxWidth < 330.dp) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().height(170.dp)
+                        if (narrowStack) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().height(170.dp)
                     } else {
                         Modifier.fillMaxWidth().weight(0.95f)
                     },
