@@ -9,7 +9,7 @@ public struct DashboardPacket: Codable, Sendable {
     public let durationSec: [Int]
     public let weekSec: [Int]
     public let notificationAccess: Bool
-    public let notifications: [App]
+    public var notifications: [App]
     public let battery: Int
     public let timeZone: String
     public let captureEnabled: Bool

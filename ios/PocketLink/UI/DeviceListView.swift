@@ -200,7 +200,7 @@ struct DeviceListView: View {
                     .foregroundStyle(.primary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.8.0"))
+                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.9.0"))
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -221,14 +221,16 @@ struct DeviceListView: View {
                     devices: store.devices,
                     selectedIndex: $activeIndex,
                     dashboard: dashboard,
-                    presence: presence
+                    presence: presence,
+                    theme: OpticalHeroTheme.forDevice(index: clampedIndex)
                 )
                 .padding(.horizontal, 20)
-                .padding(.top, 8)
+                .padding(.top, 10)
                 .padding(.bottom, 112)
                 .frame(maxWidth: 580)
                 .frame(maxWidth: .infinity)
             }
+            .scrollClipDisabled()
         case .settings:
             AppSettingsView(settings: settings, embedded: true)
         }
@@ -263,10 +265,11 @@ struct DeviceListView: View {
                         .frame(maxWidth: 580)
                 }
             }
-            .padding(.top, 4)
+            .padding(.top, 10)
             .padding(.bottom, 114)
             .frame(maxWidth: .infinity)
         }
+        .scrollClipDisabled()
     }
 
     // MARK: - 1:1 Tilted-Arc Multi-Device Carousel
@@ -299,6 +302,7 @@ struct DeviceListView: View {
                             presence: presence.state(for: device.id),
                             qualityLabel: settings.defaultQuality.compactLabel,
                             needsReview: settings.needsProtectionReview,
+                            theme: OpticalHeroTheme.forDevice(index: idx),
                             selectedDay: selectedDayBinding(for: device.id),
                             periodIndex: $periodIndex,
                             onConnect: {

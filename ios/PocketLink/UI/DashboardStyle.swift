@@ -20,6 +20,20 @@ enum OpticalTilePalette {
     case slate
 }
 
+/// Curated optical glass themes assigned per paired device so multi-device cards stay visually distinct.
+enum OpticalHeroTheme: CaseIterable {
+    case ocean
+    case amethyst
+    case emerald
+    case amber
+
+    static func forDevice(index: Int) -> OpticalHeroTheme {
+        let all = allCases
+        let safe = ((index % all.count) + all.count) % all.count
+        return all[safe]
+    }
+}
+
 /// Clean atmospheric pearl-aurora backdrop (light) & obsidian-sapphire backdrop (dark)
 /// crafted to let the milky-rimmed optical frosted glass cards float with maximum clarity.
 struct DashboardBackdrop: View {
@@ -143,10 +157,78 @@ private struct OpticalMilkyRimOverlay: View {
     }
 }
 
-/// Deep frosted optical hero squircle card with thick milky-white frosted rim,
-/// deep midnight-slate upper wash, dusty rose-violet right edge, and glacier-cyan lower glow.
+/// Sculpted thick milky-white optical frosted inner rim overlay for capsule tiles (Figure 3 exact pill shape).
+private struct OpticalCapsuleMilkyRimOverlay: View {
+    let intensity: Double
+
+    var body: some View {
+        let shape = Capsule()
+        ZStack {
+            shape
+                .stroke(Color.white.opacity(0.60 * intensity), lineWidth: 20)
+                .blur(radius: 11)
+            shape
+                .stroke(Color.white.opacity(0.66 * intensity), lineWidth: 8.5)
+                .blur(radius: 4.2)
+            shape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.96 * intensity),
+                            Color.white.opacity(0.56 * intensity),
+                            Color.white.opacity(0.86 * intensity)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.2
+                )
+        }
+        .clipShape(shape)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Deep frosted optical hero squircle card with thick milky-white frosted rim and per-device color theme.
 private struct OpticalHeroGlassModifier: ViewModifier {
     let radius: CGFloat
+    let theme: OpticalHeroTheme
+
+    private var baseTint: Color {
+        switch theme {
+        case .ocean: return Color(red: 0.09, green: 0.13, blue: 0.19).opacity(0.76)
+        case .amethyst: return Color(red: 0.14, green: 0.10, blue: 0.21).opacity(0.76)
+        case .emerald: return Color(red: 0.08, green: 0.16, blue: 0.16).opacity(0.76)
+        case .amber: return Color(red: 0.19, green: 0.12, blue: 0.13).opacity(0.76)
+        }
+    }
+
+    private var upperGlow: Color {
+        switch theme {
+        case .ocean: return Color(red: 0.10, green: 0.15, blue: 0.22).opacity(0.75)
+        case .amethyst: return Color(red: 0.18, green: 0.11, blue: 0.28).opacity(0.75)
+        case .emerald: return Color(red: 0.09, green: 0.20, blue: 0.19).opacity(0.75)
+        case .amber: return Color(red: 0.24, green: 0.14, blue: 0.14).opacity(0.75)
+        }
+    }
+
+    private var rightWash: Color {
+        switch theme {
+        case .ocean: return Color(red: 0.64, green: 0.46, blue: 0.67).opacity(0.56)
+        case .amethyst: return Color(red: 0.86, green: 0.42, blue: 0.66).opacity(0.56)
+        case .emerald: return Color(red: 0.34, green: 0.68, blue: 0.72).opacity(0.54)
+        case .amber: return Color(red: 0.90, green: 0.50, blue: 0.40).opacity(0.56)
+        }
+    }
+
+    private var lowerBloom: Color {
+        switch theme {
+        case .ocean: return Color(red: 0.28, green: 0.72, blue: 0.82).opacity(0.68)
+        case .amethyst: return Color(red: 0.46, green: 0.50, blue: 0.92).opacity(0.68)
+        case .emerald: return Color(red: 0.24, green: 0.80, blue: 0.62).opacity(0.66)
+        case .amber: return Color(red: 0.94, green: 0.68, blue: 0.30).opacity(0.66)
+        }
+    }
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -154,76 +236,46 @@ private struct OpticalHeroGlassModifier: ViewModifier {
             .background {
                 ZStack {
                     shape.fill(.ultraThinMaterial)
-                    // Deep smoky frosted slate core
-                    shape.fill(Color(red: 0.09, green: 0.13, blue: 0.19).opacity(0.74))
-                    // Upper-left deep oceanic shadow
+                    shape.fill(baseTint)
                     shape.fill(
                         RadialGradient(
-                            colors: [Color(red: 0.10, green: 0.15, blue: 0.22).opacity(0.75), .clear],
+                            colors: [upperGlow, .clear],
                             center: UnitPoint(x: 0.20, y: 0.16),
                             startRadius: 6,
                             endRadius: 230
                         )
                     )
-                    // Right-side warm dusty plum/mauve refraction wash
                     shape.fill(
                         RadialGradient(
-                            colors: [Color(red: 0.64, green: 0.46, blue: 0.67).opacity(0.56), .clear],
+                            colors: [rightWash, .clear],
                             center: UnitPoint(x: 0.90, y: 0.54),
                             startRadius: 6,
                             endRadius: 210
                         )
                     )
-                    // Lower-center luminous glacier teal-cyan diffusion
                     shape.fill(
                         RadialGradient(
-                            colors: [Color(red: 0.28, green: 0.72, blue: 0.82).opacity(0.68), .clear],
+                            colors: [lowerBloom, .clear],
                             center: UnitPoint(x: 0.48, y: 0.95),
                             startRadius: 6,
                             endRadius: 215
                         )
                     )
-                    // Signature milky-white thick frosted inner rim
                     OpticalMilkyRimOverlay(radius: radius, intensity: 1.0)
                 }
-                .shadow(color: Color(red: 0.05, green: 0.09, blue: 0.16).opacity(0.24), radius: 26, y: 14)
+                .shadow(color: Color(red: 0.05, green: 0.09, blue: 0.16).opacity(0.24), radius: 24, y: 12)
             }
     }
 }
 
-/// Iridescent frosted optical squircle tile (matching hero card continuous rounded corners)
-/// with vibrant luminous inner glow and thick milky-white frosted glass rim.
-private struct OpticalTileGlassModifier: ViewModifier {
-    let radius: CGFloat
+/// Shared chromatic gradient core for both squircle and capsule optical tiles (clean — no orbital arc).
+private struct OpticalPaletteFill<S: Shape>: View {
+    let shape: S
     let palette: OpticalTilePalette
 
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        content
-            .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    paletteGradient(in: shape)
-                    // Subtle frosted inner optical sheen
-                    shape.fill(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.18), .clear, Color.white.opacity(0.10)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    // Signature thick milky-white inner frosted edge bloom
-                    OpticalMilkyRimOverlay(radius: radius, intensity: 1.08)
-                }
-                .shadow(color: Color(red: 0.05, green: 0.09, blue: 0.16).opacity(0.18), radius: 20, y: 10)
-            }
-    }
-
-    @ViewBuilder
-    private func paletteGradient(in shape: RoundedRectangle) -> some View {
+    var body: some View {
         switch palette {
         case .batteryHigh:
-            // Luminous emerald-mint upper bloom over deep misty jade-slate
             ZStack {
                 shape.fill(Color(red: 0.11, green: 0.25, blue: 0.28).opacity(0.76))
                 shape.fill(
@@ -248,7 +300,6 @@ private struct OpticalTileGlassModifier: ViewModifier {
                 )
             }
         case .batteryMid:
-            // Luminous golden-apricot sunset glow over warm terracotta-mist
             ZStack {
                 shape.fill(Color(red: 0.52, green: 0.30, blue: 0.25).opacity(0.76))
                 shape.fill(
@@ -273,7 +324,6 @@ private struct OpticalTileGlassModifier: ViewModifier {
                 )
             }
         case .batteryLow:
-            // Luminous rose-magenta-coral upper bloom over smoky berry-slate
             ZStack {
                 shape.fill(Color(red: 0.26, green: 0.20, blue: 0.24).opacity(0.78))
                 shape.fill(
@@ -298,7 +348,6 @@ private struct OpticalTileGlassModifier: ViewModifier {
                 )
             }
         case .cobalt:
-            // Luminous periwinkle-cobalt-indigo glow with soft pale-violet lower mist
             ZStack {
                 shape.fill(Color(red: 0.20, green: 0.25, blue: 0.42).opacity(0.78))
                 shape.fill(
@@ -313,18 +362,6 @@ private struct OpticalTileGlassModifier: ViewModifier {
                         endRadius: 180
                     )
                 )
-                // Delicate translucent orbital arc (signature detail from optical glass card)
-                Canvas { context, size in
-                    var arc = Path()
-                    arc.move(to: CGPoint(x: size.width * 0.28, y: size.height * 0.96))
-                    arc.addQuadCurve(
-                        to: CGPoint(x: size.width * 1.02, y: size.height * 0.58),
-                        control: CGPoint(x: size.width * 0.54, y: size.height * 0.42)
-                    )
-                    context.stroke(arc, with: .color(.white.opacity(0.36)), lineWidth: 1.0)
-                }
-                .clipShape(shape)
-                .allowsHitTesting(false)
             }
         case .slate:
             ZStack {
@@ -342,6 +379,57 @@ private struct OpticalTileGlassModifier: ViewModifier {
                 )
             }
         }
+    }
+}
+
+/// Iridescent frosted optical squircle tile with luminous inner glow and thick milky-white frosted rim.
+private struct OpticalTileGlassModifier: ViewModifier {
+    let radius: CGFloat
+    let palette: OpticalTilePalette
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    OpticalPaletteFill(shape: shape, palette: palette)
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.18), .clear, Color.white.opacity(0.10)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    OpticalMilkyRimOverlay(radius: radius, intensity: 1.08)
+                }
+                .shadow(color: Color(red: 0.05, green: 0.09, blue: 0.16).opacity(0.18), radius: 20, y: 10)
+            }
+    }
+}
+
+/// Iridescent frosted optical capsule tile (horizontal stadium pill) with thick milky-white frosted rim.
+private struct OpticalCapsuleTileModifier: ViewModifier {
+    let palette: OpticalTilePalette
+
+    func body(content: Content) -> some View {
+        let shape = Capsule()
+        content
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    OpticalPaletteFill(shape: shape, palette: palette)
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.18), .clear, Color.white.opacity(0.10)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    OpticalCapsuleMilkyRimOverlay(intensity: 1.08)
+                }
+                .shadow(color: Color(red: 0.05, green: 0.09, blue: 0.16).opacity(0.18), radius: 18, y: 9)
+            }
     }
 }
 
@@ -584,12 +672,16 @@ struct LiquidGlassPressStyle: ButtonStyle {
 }
 
 extension View {
-    func opticalHeroGlass(radius: CGFloat = 36) -> some View {
-        modifier(OpticalHeroGlassModifier(radius: radius))
+    func opticalHeroGlass(radius: CGFloat = 36, theme: OpticalHeroTheme = .ocean) -> some View {
+        modifier(OpticalHeroGlassModifier(radius: radius, theme: theme))
     }
 
     func opticalTileGlass(radius: CGFloat = 34, palette: OpticalTilePalette) -> some View {
         modifier(OpticalTileGlassModifier(radius: radius, palette: palette))
+    }
+
+    func opticalCapsuleTile(palette: OpticalTilePalette) -> some View {
+        modifier(OpticalCapsuleTileModifier(palette: palette))
     }
 
     func liquidGlassDock() -> some View {

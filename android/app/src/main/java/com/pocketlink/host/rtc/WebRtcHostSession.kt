@@ -557,6 +557,13 @@ class WebRtcHostSession(
                     sendControlJson(HostDashboard.packet(obj.optLong("knownClock", 0L), notificationSyncEnabled))
                 }
             }
+            "clear_notifications" -> {
+                if (!closed.get()) {
+                    NotificationBridgeService.clearAllClearable()
+                    sendControlJson(JSONObject().put("t", "notif_cleared"))
+                    sendControlJson(HostDashboard.packet(0L, notificationSyncEnabled))
+                }
+            }
             "key" -> {
                 if (writer == null) return
                 val keycode = obj.optInt("keycode", -1)

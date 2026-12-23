@@ -56,6 +56,7 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
     let presence: DevicePresenceState
     let qualityLabel: String
     let needsReview: Bool
+    var theme: OpticalHeroTheme = .ocean
     @Binding var selectedDay: Int
     @Binding var periodIndex: Int
     let onConnect: () -> Void
@@ -246,7 +247,7 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
-        .opticalHeroGlass(radius: 36)
+        .opticalHeroGlass(radius: 36, theme: theme)
     }
 }
 
@@ -414,9 +415,9 @@ private struct OpticalUsageCurveView: View {
     }
 }
 
-/// Sculpted milky-rimmed optical Battery tile (34pt continuous rounded corners, NOT capsule):
+/// Sculpted milky-rimmed optical Battery capsule tile (matched horizontal stadium pill):
 /// Dynamic 3-tier chromatic glass glow (Low Coral-Rose / Mid Golden-Sunset / High Emerald-Mint) +
-/// real glowing 5×7 LED dot-matrix numeral readout!
+/// pixel-aligned 5×7 LED dot-matrix numeral readout matching the Notifications capsule 1:1.
 struct OpticalBatteryTile: View {
     let snapshot: RemoteDashboard?
     let onOpenClockDetail: () -> Void
@@ -447,74 +448,60 @@ struct OpticalBatteryTile: View {
 
     var body: some View {
         Button(action: onOpenClockDetail) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Text(L("设备电量", "Battery", en: isEn))
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(.white.opacity(0.86))
-                    Spacer(minLength: 4)
-                    Text(statusTag)
-                        .font(.system(size: 10, weight: .regular))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background(.white.opacity(0.10), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.42), lineWidth: 0.8))
-                        .lineLimit(1)
-                }
+            VStack(spacing: 9) {
+                Text(L("设备电量", "Battery", en: isEn))
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .frame(height: 16)
 
-                Spacer(minLength: 4)
-
-                HStack(alignment: .bottom, spacing: 4) {
-                    OpticalDotMatrixText(
-                        text: charge.map { "\($0)" } ?? "—",
-                        dotSize: charge == 100 ? 3.2 : 3.8,
-                        spacing: 1.4,
-                        charGap: 4.8
-                    )
-                    if charge != nil {
-                        Text("%")
-                            .font(.system(size: 13, weight: .light, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.78))
-                            .padding(.bottom, 1)
-                    }
-                }
-
-                Spacer(minLength: 4)
-
-                VStack(alignment: .leading, spacing: 7) {
-                    GeometryReader { geo in
-                        let fraction = CGFloat(charge ?? 0) / 100.0
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.white.opacity(0.20))
-                            if fraction > 0 {
-                                Capsule()
-                                    .fill(Color.white.opacity(0.92))
-                                    .frame(width: max(8, geo.size.width * fraction))
-                                    .shadow(color: .white.opacity(0.60), radius: 5)
-                            }
+                HStack(alignment: .center, spacing: 6) {
+                    HStack(alignment: .bottom, spacing: 3) {
+                        OpticalDotMatrixText(
+                            text: charge.map { "\($0)" } ?? "—",
+                            dotSize: charge == 100 ? 2.9 : 3.3,
+                            spacing: 1.25,
+                            charGap: 3.8
+                        )
+                        if charge != nil {
+                            Text("%")
+                                .font(.system(size: 11.5, weight: .light, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.80))
+                                .padding(.bottom, 1)
                         }
                     }
-                    .frame(height: 5.5)
 
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(snapshot?.captureEnabled == true ? Color.white.opacity(0.92) : Color.white.opacity(0.42))
-                            .frame(width: 5, height: 5)
-                        Text(clockFooterText)
-                            .font(.system(size: 10.5, weight: .regular))
-                            .foregroundStyle(.white.opacity(0.78))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
+                    Spacer(minLength: 4)
+
+                    Text(statusTag)
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.94))
+                        .padding(.horizontal, 9)
+                        .frame(height: 23)
+                        .background(.white.opacity(0.10), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.46), lineWidth: 0.8))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
+                .frame(height: 34)
+
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(snapshot?.captureEnabled == true ? Color.white.opacity(0.92) : Color.white.opacity(0.42))
+                        .frame(width: 4.5, height: 4.5)
+                    Text(clockFooterText)
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(height: 15)
             }
-            .frame(maxWidth: .infinity, minHeight: 174, alignment: .topLeading)
-            .padding(18)
-            .opticalTileGlass(radius: 34, palette: palette)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 116, maxHeight: 116)
+            .opticalCapsuleTile(palette: palette)
             .animation(.easeInOut(duration: 0.35), value: charge)
-            .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+            .contentShape(Capsule())
         }
         .buttonStyle(ScalePressButtonStyle())
         .accessibilityHint(L("查看锁屏时钟快照详情", "View lock-screen clock snapshot details", en: isEn))
@@ -528,112 +515,94 @@ struct OpticalBatteryTile: View {
     }
 }
 
-/// Sculpted milky-rimmed optical Notifications tile (34pt continuous rounded corners, NOT capsule):
-/// Cobalt-indigo luminous glass + orbital arc + real glowing 5×7 LED dot-matrix count + clean app breakdown.
+/// Sculpted milky-rimmed optical Notifications capsule tile (clean, no arc, simple summary only):
+/// Pixel-aligned with the Battery capsule so `99%` and `1 条` sit on the exact same horizontal line.
 struct OpticalNotificationTile: View {
     let snapshot: RemoteDashboard?
     let onOpenNotifications: () -> Void
     @Environment(\.appEnglish) private var isEn
-
-    private let dotColors: [Color] = [
-        Color(red: 0.34, green: 0.94, blue: 0.70),
-        Color(red: 0.42, green: 0.82, blue: 1.00),
-        Color(red: 1.00, green: 0.78, blue: 0.34)
-    ]
 
     private var totalCount: Int {
         guard let snapshot, snapshot.notificationAccess else { return 0 }
         return snapshot.notifications.reduce(0) { $0 + $1.count }
     }
 
+    private var statusPillText: String {
+        guard let snapshot else { return L("详情 ↗", "View ↗", en: isEn) }
+        if !snapshot.notificationAccess {
+            return L("未开启", "Off", en: isEn)
+        }
+        return L("详情 ↗", "View ↗", en: isEn)
+    }
+
+    private var compactSummaryText: String {
+        guard let snapshot else { return L("连接后同步", "Syncs on connect", en: isEn) }
+        guard snapshot.notificationAccess else { return L("安卓未开启同步", "Sync disabled", en: isEn) }
+        guard let first = snapshot.notifications.first else { return L("暂无活动通知", "No active alerts", en: isEn) }
+        if snapshot.notifications.count == 1 {
+            return "\(first.name) \(first.count)"
+        }
+        return isEn
+            ? "\(first.name) +\(snapshot.notifications.count - 1)"
+            : "\(first.name)等 \(snapshot.notifications.count) 个应用"
+    }
+
     var body: some View {
         Button(action: onOpenNotifications) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Text(L("安卓通知", "Alerts", en: isEn))
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(.white.opacity(0.86))
+            VStack(spacing: 9) {
+                Text(L("安卓通知", "Alerts", en: isEn))
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .frame(height: 16)
+
+                HStack(alignment: .center, spacing: 6) {
+                    HStack(alignment: .bottom, spacing: 3) {
+                        if let snapshot, snapshot.notificationAccess {
+                            OpticalDotMatrixText(
+                                text: "\(totalCount)",
+                                dotSize: totalCount >= 100 ? 2.9 : 3.3,
+                                spacing: 1.25,
+                                charGap: 3.8
+                            )
+                            Text(L("条", totalCount == 1 ? "item" : "items", en: isEn))
+                                .font(.system(size: 11.5, weight: .regular))
+                                .foregroundStyle(.white.opacity(0.80))
+                                .padding(.bottom, 1)
+                        } else {
+                            OpticalDotMatrixText(text: "—", dotSize: 3.3, spacing: 1.25, charGap: 3.8)
+                        }
+                    }
+
                     Spacer(minLength: 4)
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 11, weight: .light))
-                        .foregroundStyle(.white.opacity(0.84))
-                }
 
-                HStack(alignment: .bottom, spacing: 5) {
-                    if let snapshot, snapshot.notificationAccess {
-                        OpticalDotMatrixText(
-                            text: "\(totalCount)",
-                            dotSize: totalCount >= 100 ? 3.1 : 3.6,
-                            spacing: 1.4,
-                            charGap: 4.6
-                        )
-                        Text(L("条", totalCount == 1 ? "item" : "items", en: isEn))
-                            .font(.system(size: 11.5, weight: .regular))
-                            .foregroundStyle(.white.opacity(0.76))
-                            .padding(.bottom, 1)
-                    } else {
-                        OpticalDotMatrixText(text: "—", dotSize: 3.6, spacing: 1.4, charGap: 4.6)
-                    }
+                    Text(statusPillText)
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.94))
+                        .padding(.horizontal, 9)
+                        .frame(height: 23)
+                        .background(.white.opacity(0.10), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.46), lineWidth: 0.8))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
+                .frame(height: 34)
 
-                Spacer(minLength: 0)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    if let snapshot, snapshot.notificationAccess, !snapshot.notifications.isEmpty {
-                        ForEach(Array(snapshot.notifications.prefix(3).enumerated()), id: \.offset) { index, app in
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(dotColors[index % dotColors.count])
-                                    .frame(width: 5.5, height: 5.5)
-                                Text(app.name)
-                                    .font(.system(size: 11, weight: .regular))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                    .lineLimit(1)
-                                Spacer(minLength: 2)
-                                Text("\(app.count)")
-                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                    } else {
-                        HStack(spacing: 6) {
-                            Image(systemName: snapshot?.notificationAccess == true ? "bell" : "bell.slash")
-                                .font(.system(size: 11, weight: .light))
-                                .foregroundStyle(.white.opacity(0.72))
-                            Text(emptyMessage)
-                                .font(.system(size: 10.5, weight: .regular))
-                                .foregroundStyle(.white.opacity(0.78))
-                                .lineLimit(2)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(
-                    Color.black.opacity(0.14),
-                    in: RoundedRectangle(cornerRadius: 15, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .strokeBorder(.white.opacity(0.24), lineWidth: 0.75)
-                )
-                .privacySensitive()
+                Text(compactSummaryText)
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(height: 15)
+                    .privacySensitive()
             }
-            .frame(maxWidth: .infinity, minHeight: 174, alignment: .topLeading)
-            .padding(18)
-            .opticalTileGlass(radius: 34, palette: .cobalt)
-            .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 116, maxHeight: 116)
+            .opticalCapsuleTile(palette: .cobalt)
+            .contentShape(Capsule())
         }
         .buttonStyle(ScalePressButtonStyle())
         .accessibilityHint(L("前往通知页查看全部应用通知汇总", "Open notifications tab", en: isEn))
-    }
-
-    private var emptyMessage: String {
-        guard let snapshot else { return L("连接后同步", "Syncs on connect", en: isEn) }
-        return snapshot.notificationAccess
-            ? L("暂无活动通知", "No active alerts", en: isEn)
-            : L("安卓未开启同步", "Sync disabled", en: isEn)
     }
 }
 
@@ -643,6 +612,7 @@ struct OpticalNotificationsTabView: View {
     @Binding var selectedIndex: Int
     @ObservedObject var dashboard: DashboardStore
     @ObservedObject var presence: DevicePresenceStore
+    var theme: OpticalHeroTheme = .ocean
     @Environment(\.appEnglish) private var isEn
 
     private let dotColors: [Color] = [
@@ -710,6 +680,26 @@ struct OpticalNotificationsTabView: View {
                             .font(.subheadline.weight(.regular))
                             .foregroundStyle(.white.opacity(0.86))
                         Spacer()
+                        if let snapshot, snapshot.notificationAccess, !snapshot.notifications.isEmpty {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    dashboard.clearNotifications(for: device.id)
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 10, weight: .medium))
+                                    Text(L("一键清除", "Clear", en: isEn))
+                                        .font(.caption2.weight(.medium))
+                                }
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(.white.opacity(0.12), in: Capsule())
+                                .overlay(Capsule().strokeBorder(.white.opacity(0.36), lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+                        }
                         Text(isEn ? "\(total)" : "\(total) 条")
                             .font(.subheadline.weight(.medium).monospacedDigit())
                             .foregroundStyle(.white)
@@ -784,7 +774,7 @@ struct OpticalNotificationsTabView: View {
                     }
                 }
                 .padding(22)
-                .opticalHeroGlass(radius: 36)
+                .opticalHeroGlass(radius: 36, theme: theme)
 
                 Text(L("统计上次连接时安卓通知栏中仍保留的活动通知条数，应用内已读消息不计入；多设备在首页横拖切换时，此处会自动同步对应手机的通知。",
                        "Counts reflect active notifications present in the Android shade during your last connection and follow whichever device you select on the Devices tab.", en: isEn))

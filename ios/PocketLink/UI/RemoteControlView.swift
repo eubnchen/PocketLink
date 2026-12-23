@@ -143,9 +143,13 @@ struct RemoteControlView: View {
                 .environment(\.appEnglish, settings.isEnglish)
         }
         .sheet(isPresented: $showNotifications) {
-            NotificationDrawerView(deviceName: device.name, notifications: controller.notifications)
-                .preferredColorScheme(settings.themeMode.colorScheme)
-                .environment(\.appEnglish, settings.isEnglish)
+            NotificationDrawerView(
+                deviceName: device.name,
+                notifications: controller.notifications,
+                onClearAll: { controller.clearAllNotifications() }
+            )
+            .preferredColorScheme(settings.themeMode.colorScheme)
+            .environment(\.appEnglish, settings.isEnglish)
         }
         .sheet(isPresented: $showSettings) {
             AppSettingsView(settings: settings)
@@ -976,6 +980,7 @@ struct RemoteControlView: View {
 private struct NotificationDrawerView: View {
     let deviceName: String
     let notifications: [SyncedNotification]
+    let onClearAll: () -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appEnglish) private var isEn
 
@@ -1018,6 +1023,15 @@ private struct NotificationDrawerView: View {
             .navigationTitle(L("\(deviceName) 通知", "\(deviceName) Alerts", en: isEn))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if !notifications.isEmpty {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(role: .destructive) {
+                            onClearAll()
+                        } label: {
+                            Label(L("一键清除", "Clear All", en: isEn), systemImage: "trash")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("完成", "Done", en: isEn)) { dismiss() }
                 }

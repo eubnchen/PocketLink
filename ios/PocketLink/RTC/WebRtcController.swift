@@ -543,7 +543,7 @@ final class WebRtcController: NSObject, ObservableObject {
         if dcAuthenticated {
             snapshot.autoUnlockHostReady = autoUnlock.hostReady
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.8.0"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.9.0"
         return snapshot.formattedSummary(appVersion: version)
     }
 
@@ -1150,6 +1150,13 @@ final class WebRtcController: NSObject, ObservableObject {
         }
     }
 
+    func clearAllNotifications() {
+        notifications.removeAll()
+        DashboardStore.shared.clearNotifications(for: device.id)
+        _ = sendControlJson(["t": "clear_notifications"])
+        showToast("已清除全部通知")
+    }
+
     @discardableResult
     private func sendControlJson(_ dict: [String: Any]) -> Bool {
         guard let dc = controlChannel, dc.readyState == .open,
@@ -1447,6 +1454,10 @@ final class WebRtcController: NSObject, ObservableObject {
                 }
                 showToast("[\(item.app)] \(item.title.isEmpty ? item.text : item.title)")
             }
+
+        case "notif_cleared":
+            notifications.removeAll()
+            DashboardStore.shared.clearNotifications(for: device.id)
 
         case "pong":
             let sentTs = (obj["ts"] as? NSNumber)?.int64Value ?? 0

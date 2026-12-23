@@ -224,7 +224,6 @@ fun PocketLinkRootScreen(
                         HostServiceController.start(context)
                     }
                 },
-                onOpenSettings = { route = RootRoute.SETTINGS },
                 onOpenWizard = {
                     // The home shortcut is for permissions, so keep an existing connection untouched.
                     wizardStartStep = if (identity.signalingUrl.isBlank()) 0 else 1
@@ -242,6 +241,43 @@ fun PocketLinkRootScreen(
                 onResetPairing = {
                     identity = configStore.resetPairingSecret()
                     HostServiceController.reload(context)
+                },
+                settingsContent = {
+                    SettingsPageScreen(
+                        configStore = configStore,
+                        activationManager = activationManager,
+                        autoUnlockVault = autoUnlockVault,
+                        identity = identity,
+                        notifSyncEnabled = notifSyncEnabled,
+                        themeMode = themeMode,
+                        languageMode = languageMode,
+                        onThemeModeChange = { next ->
+                            themeMode = next
+                            configStore.setThemeMode(next.key)
+                        },
+                        onLanguageModeChange = { next ->
+                            languageMode = next
+                            configStore.setLanguageMode(next.key)
+                        },
+                        embedded = true,
+                        onBack = { route = RootRoute.HOME },
+                        onSaved = { updated, newNotif ->
+                            val reconnect = identity.signalingUrl != updated.signalingUrl ||
+                                identity.accessPasscode != updated.accessPasscode || notifSyncEnabled != newNotif
+                            identity = updated
+                            notifSyncEnabled = newNotif
+                            if (reconnect) HostServiceController.reload(context)
+                            refreshDeviceStatus()
+                        },
+                        onResetPairing = {
+                            identity = configStore.resetPairingSecret()
+                            HostServiceController.reload(context)
+                        },
+                        onReopenWizard = {
+                            wizardStartStep = 0
+                            route = RootRoute.ONBOARDING
+                        }
+                    )
                 }
             )
 
@@ -1150,6 +1186,7 @@ private fun SettingsPageScreen(
     languageMode: AppLanguageMode,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onLanguageModeChange: (AppLanguageMode) -> Unit,
+    embedded: Boolean = false,
     onBack: () -> Unit,
     onSaved: (HostIdentity, Boolean) -> Unit,
     onResetPairing: () -> Unit,
@@ -1173,20 +1210,24 @@ private fun SettingsPageScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var showAutoUnlockSheet by remember { mutableStateOf(false) }
     val autoUnlockStatus by autoUnlockVault.status.collectAsState()
-    BackHandler(onBack = onBack)
+    if (!embedded) {
+        BackHandler(onBack = onBack)
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                title = { Text(tr("设置", "Settings"), fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.Close, contentDescription = tr("返回", "Back"))
+            if (!embedded) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    title = { Text(tr("设置", "Settings"), fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.Close, contentDescription = tr("返回", "Back"))
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
         Column(
@@ -1195,9 +1236,30 @@ private fun SettingsPageScreen(
                 .padding(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = if (embedded) 8.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (embedded) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = tr("设置", "Settings"),
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.6).sp,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = TextSecondary
+                    )
+                }
+            }
             // Section A: Appearance & Language (Instant live switching)
             Surface(
                 color = CardBg,
@@ -1452,6 +1514,10 @@ private fun SettingsPageScreen(
 
             if (saving && statusTip.isNotEmpty()) {
                 Text(statusTip, fontSize = 13.sp, color = if (worker.error == null) AccentGreen else AccentRed)
+            }
+
+            if (embedded) {
+                Spacer(Modifier.height(92.dp))
             }
 
             Text(

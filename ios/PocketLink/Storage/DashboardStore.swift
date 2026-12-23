@@ -110,6 +110,14 @@ final class DashboardStore: ObservableObject {
         }
     }
 
+    func clearNotifications(for id: String) {
+        guard var item = records[id] else { return }
+        item.packet.notifications = []
+        records[id] = item
+        snapshots[id] = RemoteDashboard(item, reusing: snapshots[id]?.clockImage)
+        flush(id)
+    }
+
     func remove(_ id: String) {
         records[id] = nil
         snapshots[id] = nil

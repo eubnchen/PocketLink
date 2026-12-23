@@ -5,6 +5,9 @@ import android.os.Build
 import android.os.Parcelable
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.CopyOnWriteArrayList
 
 internal object NotificationCountParser {
@@ -46,13 +49,24 @@ object NotificationRingBuffer {
     private val lock = Any()
     private val items = ArrayDeque<SyncedNotificationItem>(MAX_ITEMS)
     private val listeners = CopyOnWriteArrayList<(SyncedNotificationItem) -> Unit>()
+    private val mutableFlow = MutableStateFlow<List<SyncedNotificationItem>>(emptyList())
+    val itemsFlow: StateFlow<List<SyncedNotificationItem>> = mutableFlow.asStateFlow()
 
     fun push(item: SyncedNotificationItem) {
-        synchronized(lock) {
+        val copy = synchronized(lock) {
             if (items.size >= MAX_ITEMS) items.removeFirst()
             items.addLast(item)
+            items.toList().reversed()
         }
+        mutableFlow.value = copy
         listeners.forEach { listener -> runCatching { listener(item) } }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            items.clear()
+        }
+        mutableFlow.value = emptyList()
     }
 
     fun snapshot(): List<SyncedNotificationItem> = synchronized(lock) { items.toList() }
@@ -67,12 +81,37 @@ object NotificationRingBuffer {
 }
 
 class NotificationBridgeService : NotificationListenerService() {
+    companion object {
+        @Volatile
+        private var activeService: NotificationBridgeService? = null
+
+        fun clearAllClearable() {
+            NotificationRingBuffer.clear()
+            val svc = activeService ?: return
+            runCatching {
+                svc.activeNotifications?.asSequence()?.filter { entry ->
+                    entry.packageName != svc.packageName &&
+                        entry.packageName != "android" &&
+                        entry.packageName != "com.android.systemui" &&
+                        entry.isClearable &&
+                        (entry.notification.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY)) == 0
+                }?.forEach { entry ->
+                    runCatching { svc.cancelNotification(entry.key) }
+                }
+            }
+            HostDashboard.setNotifications(emptyList())
+            svc.refreshCounts()
+        }
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
+        activeService = this
         refreshCounts()
     }
 
     override fun onListenerDisconnected() {
+        if (activeService === this) activeService = null
         HostDashboard.setNotifications(null)
         super.onListenerDisconnected()
     }
