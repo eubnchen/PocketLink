@@ -200,7 +200,7 @@ struct DeviceListView: View {
                     .foregroundStyle(.primary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7.0"))
+                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.8.0"))
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -325,7 +325,7 @@ struct DeviceListView: View {
                         }
                     }
                 }
-                .frame(width: stageW, height: 278)
+                .frame(width: stageW, height: 286)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 14, coordinateSpace: .local)
@@ -358,7 +358,7 @@ struct DeviceListView: View {
                         }
                 )
             }
-            .frame(height: 278)
+            .frame(height: 286)
 
             if count > 1 {
                 HStack(spacing: 6) {

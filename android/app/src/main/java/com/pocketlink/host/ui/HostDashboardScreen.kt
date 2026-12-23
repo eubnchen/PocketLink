@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -58,7 +57,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -67,6 +69,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -89,10 +92,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 private val Leaf = Color(0xFF28E098)
-private val CyanGlass = Color(0xFF42C4FF)
 private val Coral = Color(0xFFFF5264)
 private val Amber = Color(0xFFFFAF38)
 private val Mono = FontFamily.Monospace
@@ -105,7 +106,8 @@ private enum class OpticalCardTone {
     BATTERY_MID,
     BATTERY_LOW,
     BATTERY_SLATE,
-    COBALT
+    COBALT,
+    OBSIDIAN_ICE
 }
 
 @Composable
@@ -145,18 +147,31 @@ internal fun HostDashboardScreen(
             Modifier.fillMaxSize().padding(insets),
             contentAlignment = Alignment.TopCenter
         ) {
-            val stacked = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.24f
-            val inset = if (maxWidth < 380.dp) 16.dp else 20.dp
-            Column(
-                modifier = Modifier
+            val fontScale = LocalDensity.current.fontScale
+            val compactScroll = maxWidth < 330.dp || maxHeight < 630.dp || fontScale > 1.20f
+            val inset = if (maxWidth < 380.dp) 16.dp else 18.dp
+
+            val columnModifier = if (compactScroll) {
+                Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
+                    .padding(horizontal = inset, vertical = 10.dp)
+            } else {
+                // Single-screen fit: all optical tiles fill the viewport cleanly with zero scrolling.
+                Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxSize()
                     .padding(horizontal = inset)
-                    .padding(top = 12.dp, bottom = 30.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(top = 8.dp, bottom = 12.dp)
+            }
+
+            Column(
+                modifier = columnModifier,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header: PocketLink + Host pill + QR & Settings actions
+                // Clean Header: PocketLink + Host pill on left, Settings icon only on right
+                // (QR button lives cleanly inside the Hero card — no duplicate QR in header).
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -164,7 +179,7 @@ internal fun HostDashboardScreen(
                 ) {
                     Text(
                         text = "PocketLink",
-                        fontSize = 27.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.8).sp,
                         color = MaterialTheme.colorScheme.onBackground
@@ -172,33 +187,27 @@ internal fun HostDashboardScreen(
                     Text(
                         text = tr("被控端", "Host"),
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.85f))
                             .border(
                                 1.dp,
-                                Color.White.copy(alpha = if (night) 0.22f else 0.90f),
+                                Color.White.copy(alpha = if (night) 0.22f else 0.92f),
                                 CircleShape
                             )
                             .padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                     Spacer(Modifier.weight(1f))
-                    HeaderGlassPillButton(
-                        night = night,
-                        label = tr("配对码", "Pair QR"),
-                        icon = Icons.Default.QrCode2,
-                        onClick = { showQrSheet = true }
-                    )
                     Box(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.86f))
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.88f))
                             .border(
                                 1.dp,
-                                Color.White.copy(alpha = if (night) 0.24f else 0.92f),
+                                Color.White.copy(alpha = if (night) 0.24f else 0.94f),
                                 CircleShape
                             )
                             .clickable(role = Role.Button, onClick = onOpenSettings),
@@ -213,8 +222,13 @@ internal fun HostDashboardScreen(
                     }
                 }
 
-                // Optical Frosted Hero Card (matching iOS Scheme 2, 34.dp rounded rectangle)
+                // Hero Sculpted Optical Card
                 OpticalHeroCard(
+                    modifier = if (compactScroll) {
+                        Modifier.fillMaxWidth().height(268.dp)
+                    } else {
+                        Modifier.fillMaxWidth().weight(1.42f)
+                    },
                     identity = identity,
                     snapshot = snapshot,
                     serviceState = serviceState,
@@ -228,20 +242,26 @@ internal fun HostDashboardScreen(
                     onToggleService = onToggleService
                 )
 
-                // Row 1: Dynamic Battery Optical Card + Cobalt Notification Optical Card (34.dp squircles)
+                // Row 1: Dynamic Battery Optical Card + Cobalt Notification Optical Card
                 WidgetPair(
-                    stacked = stacked,
-                    left = { modifier ->
+                    stacked = compactScroll && maxWidth < 330.dp,
+                    stackedCardHeight = 176.dp,
+                    modifier = if (compactScroll) {
+                        if (maxWidth < 330.dp) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().height(178.dp)
+                    } else {
+                        Modifier.fillMaxWidth().weight(0.98f)
+                    },
+                    left = { mod ->
                         OpticalBatteryCard(
-                            modifier = modifier,
+                            modifier = mod,
                             snapshot = snapshot,
                             isEn = isEn,
                             onClick = { showClock = true }
                         )
                     },
-                    right = { modifier ->
+                    right = { mod ->
                         OpticalNotificationCard(
-                            modifier = modifier,
+                            modifier = mod,
                             snapshot = snapshot,
                             enabled = notifSyncEnabled,
                             permission = checklist.notificationListenerEnabled,
@@ -252,12 +272,18 @@ internal fun HostDashboardScreen(
                     }
                 )
 
-                // Row 2: Standby Control + Permissions & Keep-Alive (matching 34.dp optical glass)
+                // Row 2: Standby Control + Permissions & Keep-Alive
                 WidgetPair(
-                    stacked = stacked,
-                    left = { modifier ->
+                    stacked = compactScroll && maxWidth < 330.dp,
+                    stackedCardHeight = 168.dp,
+                    modifier = if (compactScroll) {
+                        if (maxWidth < 330.dp) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().height(170.dp)
+                    } else {
+                        Modifier.fillMaxWidth().weight(0.95f)
+                    },
+                    left = { mod ->
                         StandbyOpticalCard(
-                            modifier = modifier,
+                            modifier = mod,
                             state = serviceState,
                             ready = activationReady,
                             now = now,
@@ -265,9 +291,9 @@ internal fun HostDashboardScreen(
                             onToggle = onToggleService
                         )
                     },
-                    right = { modifier ->
+                    right = { mod ->
                         PermissionsOpticalCard(
-                            modifier = modifier,
+                            modifier = mod,
                             checklist = checklist,
                             ready = activationReady,
                             backendName = activeBackendName,
@@ -277,44 +303,35 @@ internal fun HostDashboardScreen(
                     }
                 )
 
-                // Subtle Battery Care Footer
-                OpticalSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    tone = OpticalCardTone.HERO,
-                    radius = 26.dp,
-                    padding = 15.dp
+                // Ultra-slim 1-line battery care pill so all 5 tiles fit 100% cleanly on one screen
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.56f else 0.72f))
+                        .border(
+                            0.8.dp,
+                            Color.White.copy(alpha = if (night) 0.18f else 0.85f),
+                            CircleShape
+                        )
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.14f))
-                                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("80%", fontFamily = Mono, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                tr("长期插电放在桌面？", "Always plugged in on your desk?"),
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                tr("建议在手机「电池保护」中开启 80% 充电上限以延长电池寿命",
-                                    "Enable an 80% charge limit in Android Battery Protection to preserve battery health."),
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = "80%",
+                        fontFamily = Mono,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = tr("长期插电建议在「电池保护」开启 80% 充电上限", "Tip: Enable 80% charge limit when always plugged in"),
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -334,40 +351,21 @@ internal fun HostDashboardScreen(
 }
 
 @Composable
-private fun HeaderGlassPillButton(
-    night: Boolean,
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .height(40.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.86f))
-            .border(1.dp, Color.White.copy(alpha = if (night) 0.24f else 0.92f), CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-    }
-}
-
-@Composable
 private fun WidgetPair(
     stacked: Boolean,
+    stackedCardHeight: Dp,
+    modifier: Modifier,
     left: @Composable (Modifier) -> Unit,
     right: @Composable (Modifier) -> Unit
 ) {
     if (stacked) {
-        left(Modifier.fillMaxWidth())
-        right(Modifier.fillMaxWidth())
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            left(Modifier.fillMaxWidth().height(stackedCardHeight))
+            right(Modifier.fillMaxWidth().height(stackedCardHeight))
+        }
     } else {
         Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+            modifier,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             left(Modifier.weight(1f).fillMaxHeight())
@@ -376,6 +374,10 @@ private fun WidgetPair(
     }
 }
 
+/**
+ * Sculpted frosted optical surface matching the thick milky-white inner edge bloom
+ * framing a luminous chromatic glass core.
+ */
 @Composable
 private fun OpticalSurface(
     modifier: Modifier,
@@ -387,109 +389,174 @@ private fun OpticalSurface(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(radius)
-    val rimBrush = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.62f),
-            Color.White.copy(alpha = 0.22f),
-            Color.White.copy(alpha = 0.42f)
-        )
-    )
     Box(
         modifier
             .shadow(
                 elevation = 16.dp,
                 shape = shape,
-                ambientColor = Color(0x40060C18),
-                spotColor = Color(0x40060C18)
+                ambientColor = Color(0x36081020),
+                spotColor = Color(0x36081020)
             )
             .clip(shape)
             .drawWithCache {
                 val w = size.width
                 val h = size.height
+                val rPx = radius.toPx()
+                val clipRoundPath = Path().apply {
+                    addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(rPx, rPx)))
+                }
                 val sheen = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent, Color.White.copy(alpha = 0.06f))
+                    colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent, Color.White.copy(alpha = 0.10f))
+                )
+                val orbitalArc = if (tone == OpticalCardTone.COBALT) {
+                    Path().apply {
+                        moveTo(w * 0.28f, h * 0.96f)
+                        quadraticTo(w * 0.54f, h * 0.42f, w * 1.02f, h * 0.58f)
+                    }
+                } else null
+                // Layered inward strokes create the thick velvety milky-white optical frosted glass rim
+                val rimLayers = listOf(
+                    30.dp.toPx() to 0.045f,
+                    22.dp.toPx() to 0.085f,
+                    15.dp.toPx() to 0.135f,
+                    9.5.dp.toPx() to 0.21f,
+                    5.0.dp.toPx() to 0.34f,
+                    2.4.dp.toPx() to 0.56f,
+                    1.15.dp.toPx() to 0.92f
                 )
                 onDrawBehind {
                     when (tone) {
                         OpticalCardTone.HERO -> {
-                            drawRect(Color(0xD91A2230))
+                            drawRect(Color(0xE0162130))
                             drawRect(
                                 Brush.radialGradient(
-                                    listOf(Color(0xA6324259), Color.Transparent),
-                                    center = Offset(w * 0.18f, h * 0.12f),
+                                    listOf(Color(0xC2172436), Color.Transparent),
+                                    center = Offset(w * 0.20f, h * 0.16f),
                                     radius = maxOf(w, h) * 0.72f
                                 )
                             )
                             drawRect(
                                 Brush.radialGradient(
-                                    listOf(Color(0x708C6EA0), Color.Transparent),
-                                    center = Offset(w * 0.88f, h * 0.52f),
+                                    listOf(Color(0xA0A076AA), Color.Transparent),
+                                    center = Offset(w * 0.90f, h * 0.54f),
                                     radius = maxOf(w, h) * 0.68f
                                 )
                             )
                             drawRect(
                                 Brush.radialGradient(
-                                    listOf(Color(0x6E4D9EB8), Color.Transparent),
-                                    center = Offset(w * 0.48f, h * 0.96f),
-                                    radius = maxOf(w, h) * 0.68f
+                                    listOf(Color(0xB846B8CC), Color.Transparent),
+                                    center = Offset(w * 0.48f, h * 0.95f),
+                                    radius = maxOf(w, h) * 0.72f
                                 )
                             )
                         }
                         OpticalCardTone.BATTERY_HIGH -> {
-                            drawRect(Color(0xDF143640))
+                            drawRect(Color(0xE01A3B42))
                             drawRect(
                                 Brush.radialGradient(
-                                    listOf(Color(0xDE22E09A), Color(0x8E2AA89F), Color(0x6614323D)),
-                                    center = Offset(w * 0.50f, h * 0.06f),
+                                    listOf(Color(0xEC38EBA8), Color(0xA438B8AE), Color(0x661C3B44)),
+                                    center = Offset(w * 0.50f, h * 0.12f),
                                     radius = maxOf(w, h) * 0.95f
+                                )
+                            )
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0x5294FAD8), Color.Transparent),
+                                    center = Offset(w * 0.22f, h * 0.90f),
+                                    radius = maxOf(w, h) * 0.65f
                                 )
                             )
                         }
                         OpticalCardTone.BATTERY_MID -> {
-                            drawRect(Color(0xE04A2B18))
+                            drawRect(Color(0xE07E4A3E))
                             drawRect(
                                 Brush.radialGradient(
-                                    listOf(Color(0xEBFFB638), Color(0xB0E67A2C), Color(0x70522E1A)),
-                                    center = Offset(w * 0.50f, h * 0.08f),
+                                    listOf(Color(0xF5FFB33D), Color(0xC8EB7847), Color(0x70885046)),
+                                    center = Offset(w * 0.50f, h * 0.88f),
                                     radius = maxOf(w, h) * 0.95f
+                                )
+                            )
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0x58FFDC8F), Color.Transparent),
+                                    center = Offset(w * 0.24f, h * 0.16f),
+                                    radius = maxOf(w, h) * 0.62f
                                 )
                             )
                         }
                         OpticalCardTone.BATTERY_LOW -> {
-                            drawRect(Color(0xE44A1624))
+                            drawRect(Color(0xE240333C))
                             drawRect(
                                 Brush.radialGradient(
-                                    listOf(Color(0xF0FF5266), Color(0xC2D12E50), Color(0x784E1826)),
-                                    center = Offset(w * 0.50f, h * 0.10f),
+                                    listOf(Color(0xF2FF57B8), Color(0xBAFA5C7A), Color(0x7042333D)),
+                                    center = Offset(w * 0.50f, h * 0.12f),
                                     radius = maxOf(w, h) * 0.95f
+                                )
+                            )
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0x50FF9EC7), Color.Transparent),
+                                    center = Offset(w * 0.80f, h * 0.88f),
+                                    radius = maxOf(w, h) * 0.62f
                                 )
                             )
                         }
                         OpticalCardTone.BATTERY_SLATE -> {
-                            drawRect(Color(0xDB263040))
+                            drawRect(Color(0xDF2D374A))
                             drawRect(
                                 Brush.radialGradient(
-                                    listOf(Color(0xA65C708C), Color(0x702A3446)),
-                                    center = Offset(w * 0.50f, h * 0.12f),
+                                    listOf(Color(0xAE6E82A0), Color(0x74323D52)),
+                                    center = Offset(w * 0.50f, h * 0.14f),
                                     radius = maxOf(w, h) * 0.92f
                                 )
                             )
                         }
                         OpticalCardTone.COBALT -> {
-                            drawRect(Color(0xDF283354))
+                            drawRect(Color(0xDF323F66))
                             drawRect(
                                 Brush.radialGradient(
-                                    listOf(Color(0xDE4D63A3), Color(0xA07080B8), Color(0x7490A4D0)),
-                                    center = Offset(w * 0.50f, h * 0.08f),
+                                    listOf(Color(0xEC4D60AD), Color(0xB07384C2), Color(0x82A6B5DE)),
+                                    center = Offset(w * 0.46f, h * 0.18f),
                                     radius = maxOf(w, h) * 0.98f
+                                )
+                            )
+                        }
+                        OpticalCardTone.OBSIDIAN_ICE -> {
+                            drawRect(Color(0xE2181E2B))
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0xD811151E), Color.Transparent),
+                                    center = Offset(w * 0.18f, h * 0.56f),
+                                    radius = maxOf(w, h) * 0.72f
+                                )
+                            )
+                            drawRect(
+                                Brush.radialGradient(
+                                    listOf(Color(0xB299C8E4), Color(0x527EA8CC), Color.Transparent),
+                                    center = Offset(w * 0.88f, h * 0.44f),
+                                    radius = maxOf(w, h) * 0.78f
                                 )
                             )
                         }
                     }
                     drawRect(sheen)
+                    orbitalArc?.let { arc ->
+                        drawPath(arc, color = Color.White.copy(alpha = 0.36f), style = Stroke(width = 1.dp.toPx()))
+                    }
+                    // Thick milky-white optical inner edge bloom clipped cleanly inside the squircle
+                    clipPath(clipRoundPath) {
+                        rimLayers.forEach { (strokeW, alpha) ->
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = alpha),
+                                topLeft = Offset.Zero,
+                                size = Size(w, h),
+                                cornerRadius = CornerRadius(rPx, rPx),
+                                style = Stroke(width = strokeW)
+                            )
+                        }
+                    }
                 }
             }
-            .border(1.dp, rimBrush, shape)
             .then(
                 if (onClick == null) Modifier
                 else Modifier.clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick)
@@ -497,15 +564,75 @@ private fun OpticalSurface(
     ) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(padding),
+                modifier = Modifier.fillMaxSize().padding(padding),
                 content = content
             )
         }
     }
 }
 
+/** Crisp glowing 5×7 LED dot-matrix numeral view matching the iOS optical tiles 1:1. */
+@Composable
+private fun OpticalDotMatrixText(
+    text: String,
+    dotSize: Dp = 3.8.dp,
+    spacing: Dp = 1.4.dp,
+    charGap: Dp = 4.6.dp
+) {
+    val glyphs = remember {
+        mapOf(
+            '0' to intArrayOf(0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110),
+            '1' to intArrayOf(0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110),
+            '2' to intArrayOf(0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111),
+            '3' to intArrayOf(0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110),
+            '4' to intArrayOf(0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010),
+            '5' to intArrayOf(0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110),
+            '6' to intArrayOf(0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110),
+            '7' to intArrayOf(0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000),
+            '8' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110),
+            '9' to intArrayOf(0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100),
+            '-' to intArrayOf(0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000),
+            '—' to intArrayOf(0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000)
+        )
+    }
+    val fallback = remember { glyphs['—']!! }
+    val step = dotSize + spacing
+    val charWidth = step * 5 - spacing
+    val totalW = if (text.isEmpty()) dotSize else charWidth * text.length + charGap * (text.length - 1).coerceAtLeast(0)
+    val totalH = step * 7 - spacing
+
+    Canvas(
+        Modifier
+            .width(totalW)
+            .height(totalH)
+            .semantics { contentDescription = text }
+    ) {
+        val dotPx = dotSize.toPx()
+        val stepPx = step.toPx()
+        val gapPx = charGap.toPx()
+        val charWPx = charWidth.toPx()
+        var cursorX = 0f
+        text.forEachIndexed { idx, ch ->
+            val rows = glyphs[ch] ?: fallback
+            for (r in 0 until 7) {
+                val mask = rows[r]
+                for (c in 0 until 5) {
+                    if (((mask shr (4 - c)) and 1) == 1) {
+                        val center = Offset(cursorX + c * stepPx + dotPx * 0.5f, r * stepPx + dotPx * 0.5f)
+                        drawCircle(Color.White.copy(alpha = 0.24f), radius = dotPx * 1.15f, center = center)
+                        drawCircle(Color.White.copy(alpha = 0.96f), radius = dotPx * 0.48f, center = center)
+                    }
+                }
+            }
+            cursorX += charWPx
+            if (idx + 1 < text.length) cursorX += gapPx
+        }
+    }
+}
+
 @Composable
 private fun OpticalHeroCard(
+    modifier: Modifier,
     identity: HostIdentity,
     snapshot: DashboardSnapshot,
     serviceState: HostServiceState,
@@ -542,23 +669,23 @@ private fun OpticalHeroCard(
     }
 
     OpticalSurface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.heightIn(min = 238.dp),
         tone = OpticalCardTone.HERO,
-        radius = 34.dp,
+        radius = 36.dp,
         padding = 20.dp
     ) {
-        // Top row: Device Name + Live Status + Clock + Quick Actions
+        // Airy top row: Regular-weight title + live status + delicate hairline circular orbs
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = identity.deviceName,
                     fontSize = 19.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    fontWeight = FontWeight.Normal,
+                    color = Color.White.copy(alpha = 0.95f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -566,54 +693,49 @@ private fun OpticalHeroCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(statusDot)
-                    )
+                    Box(Modifier.size(6.5.dp).clip(CircleShape).background(statusDot))
                     Text(
                         text = statusText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
                         color = if (serviceState.signalingConnected || serviceState.streamingActive) {
-                            Color(0xFF8FFAD0)
+                            Color(0xFF90FAD2)
                         } else {
-                            Color.White.copy(alpha = 0.72f)
+                            Color.White.copy(alpha = 0.68f)
                         }
                     )
                     Text(
                         text = "· ${now.format(clockFormat)}",
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         fontFamily = Mono,
-                        color = Color.White.copy(alpha = 0.65f)
+                        color = Color.White.copy(alpha = 0.58f)
                     )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.11f))
-                        .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(0.85.dp, Color.White.copy(alpha = 0.34f), CircleShape)
                         .clickable(role = Role.Button, onClick = onShowQr),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.QrCode2, contentDescription = tr("配对二维码", "Pairing QR"), tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.QrCode2, contentDescription = tr("配对二维码", "Pairing QR"), tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(18.dp))
                 }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(
-                            if (serviceState.serviceRunning) Leaf.copy(alpha = 0.24f)
-                            else Color.White.copy(alpha = 0.12f)
+                            if (serviceState.serviceRunning) Color.White.copy(alpha = 0.11f)
+                            else Color.White.copy(alpha = 0.05f)
                         )
                         .border(
-                            1.1.dp,
-                            if (serviceState.serviceRunning) Leaf.copy(alpha = 0.78f)
-                            else Color.White.copy(alpha = 0.45f),
+                            0.9.dp,
+                            if (serviceState.serviceRunning) Leaf.copy(alpha = 0.70f)
+                            else Color.White.copy(alpha = 0.34f),
                             CircleShape
                         )
                         .clickable(role = Role.Button, onClick = onToggleService),
@@ -622,36 +744,36 @@ private fun OpticalHeroCard(
                     Icon(
                         Icons.Default.PowerSettingsNew,
                         contentDescription = tr("开关待机", "Toggle Standby"),
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        tint = Color.White.copy(alpha = 0.94f),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.weight(0.5f))
 
-        // Interactive Smooth Glowing Bezier Curve (Mon–Sun)
+        // Feathered Fine White Bezier Usage Curve + Glassy Focus Lens
         OpticalUsageBezierCurve(
             weekSec = weekSec,
             selectedDay = safeDay,
-            modifier = Modifier.fillMaxWidth().height(76.dp)
+            modifier = Modifier.fillMaxWidth().weight(2.2f).heightIn(min = 66.dp)
         )
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.weight(0.4f))
 
-        // 7 Circular Mon–Sun Selector Pills
+        // 7 Whisper-Thin Mon–Sun Day Rings
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             days.forEachIndexed { idx, label ->
                 val active = idx == safeDay
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
-                        .background(if (active) Color.White else Color.White.copy(alpha = 0.05f))
+                        .background(if (active) Color.White else Color.White.copy(alpha = 0.03f))
                         .border(
-                            1.dp,
-                            if (active) Color.White else Color.White.copy(alpha = 0.28f),
+                            0.8.dp,
+                            if (active) Color.White else Color.White.copy(alpha = 0.24f),
                             CircleShape
                         )
                         .clickable(role = Role.Button) { onSelectDay(idx) },
@@ -659,17 +781,17 @@ private fun OpticalHeroCard(
                 ) {
                     Text(
                         text = label,
-                        fontSize = 11.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) Color(0xFF101622) else Color.White.copy(alpha = 0.76f)
+                        fontSize = 10.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (active) Color(0xFF101622) else Color.White.copy(alpha = 0.60f)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
-        // Bottom Period Switcher (< 累计 56 分钟 · 周三 12 分钟 >)
+        // Bottom Airy Period Switcher
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -677,30 +799,30 @@ private fun OpticalHeroCard(
         ) {
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button) { onStepPeriod(-1) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.ChevronLeft, contentDescription = null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(17.dp))
+                Icon(Icons.Default.ChevronLeft, contentDescription = null, tint = Color.White.copy(alpha = 0.68f), modifier = Modifier.size(16.dp))
             }
             Text(
                 text = "${periods[safePeriod]} ${formatLocalizedDuration(periodSec, isEn)} · ${dayShortNames[safeDay]} ${formatLocalizedDuration(daySec, isEn)}",
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.90f),
+                fontWeight = FontWeight.Normal,
+                color = Color.White.copy(alpha = 0.86f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 6.dp)
             )
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button) { onStepPeriod(1) },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(17.dp))
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.68f), modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -715,19 +837,19 @@ private fun OpticalUsageBezierCurve(
     Canvas(modifier) {
         val w = size.width.coerceAtLeast(1f)
         val h = size.height.coerceAtLeast(1f)
-        val insetX = 16.dp.toPx()
-        val topPad = 14.dp.toPx()
-        val bottomY = h - 10.dp.toPx()
+        val insetX = 15.dp.toPx()
+        val topPad = 15.dp.toPx()
+        val bottomY = h - 9.dp.toPx()
         val peak = (weekSec.maxOrNull() ?: 0L).coerceAtLeast(60L).toFloat()
         val hasAny = weekSec.any { it > 0L }
 
-        val dashGuide = PathEffect.dashPathEffect(floatArrayOf(5f, 8f), 0f)
-        listOf(bottomY, topPad + (bottomY - topPad) * 0.48f).forEachIndexed { idx, y ->
+        val dashGuide = PathEffect.dashPathEffect(floatArrayOf(3.5f, 7f), 0f)
+        listOf(bottomY, topPad + (bottomY - topPad) * 0.46f).forEachIndexed { idx, y ->
             drawLine(
-                color = Color.White.copy(alpha = if (idx == 0) 0.22f else 0.11f),
-                start = Offset(4.dp.toPx(), y),
-                end = Offset(w - 4.dp.toPx(), y),
-                strokeWidth = 1.dp.toPx(),
+                color = Color.White.copy(alpha = if (idx == 0) 0.18f else 0.11f),
+                start = Offset(2.dp.toPx(), y),
+                end = Offset(w - 2.dp.toPx(), y),
+                strokeWidth = 0.85.dp.toPx(),
                 pathEffect = dashGuide
             )
         }
@@ -735,7 +857,7 @@ private fun OpticalUsageBezierCurve(
         val pts = List(7) { i ->
             val x = insetX + (i / 6f) * (w - insetX * 2f).coerceAtLeast(1f)
             val v = (weekSec.getOrNull(i) ?: 0L).coerceAtLeast(0L).toFloat()
-            val norm = if (hasAny) (v / peak) else 0.14f
+            val norm = if (hasAny) (v / peak) else 0.16f
             val y = bottomY - norm * (bottomY - topPad)
             Offset(x, y)
         }
@@ -750,33 +872,40 @@ private fun OpticalUsageBezierCurve(
             }
         }
 
+        val featheredBrush = Brush.horizontalGradient(
+            0.0f to Color.White.copy(alpha = 0.18f),
+            0.22f to Color.White.copy(alpha = 0.92f),
+            0.78f to Color.White.copy(alpha = 0.95f),
+            1.0f to Color.White.copy(alpha = 0.18f)
+        )
+
         drawPath(
             path = curve,
-            color = Color.White.copy(alpha = 0.24f),
-            style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            color = Color.White.copy(alpha = 0.16f),
+            style = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         drawPath(
             path = curve,
-            color = Color.White.copy(alpha = 0.92f),
-            style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            brush = featheredBrush,
+            style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
 
         val focus = pts[selectedDay.coerceIn(0, 6)]
         drawLine(
-            color = Color.White.copy(alpha = 0.62f),
+            color = Color.White.copy(alpha = 0.56f),
             start = Offset(focus.x, focus.y + 4.dp.toPx()),
             end = Offset(focus.x, bottomY),
-            strokeWidth = 1.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+            strokeWidth = 0.85.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.5f, 4.5f), 0f)
         )
-        drawCircle(color = Color.White.copy(alpha = 0.18f), radius = 11.dp.toPx(), center = focus)
+        drawCircle(color = Color.White.copy(alpha = 0.14f), radius = 12.5.dp.toPx(), center = focus)
         drawCircle(
-            color = Color.White.copy(alpha = 0.66f),
-            radius = 11.dp.toPx(),
+            color = Color.White.copy(alpha = 0.54f),
+            radius = 12.5.dp.toPx(),
             center = focus,
-            style = Stroke(width = 1.dp.toPx())
+            style = Stroke(width = 0.85.dp.toPx())
         )
-        drawCircle(color = Color.White, radius = 3.2.dp.toPx(), center = focus)
+        drawCircle(color = Color.White, radius = 2.6.dp.toPx(), center = focus)
     }
 }
 
@@ -802,7 +931,7 @@ private fun OpticalBatteryCard(
     }
 
     OpticalSurface(
-        modifier = modifier.heightIn(min = 176.dp),
+        modifier = modifier.heightIn(min = 152.dp),
         tone = tone,
         radius = 34.dp,
         padding = 16.dp,
@@ -814,52 +943,49 @@ private fun OpticalBatteryCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(tr("设备电量", "Battery"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.86f))
+            Text(tr("设备电量", "Battery"), fontSize = 11.5.sp, fontWeight = FontWeight.Normal, color = Color.White.copy(alpha = 0.86f))
             Text(
                 text = statusTag,
                 fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                fontWeight = FontWeight.Normal,
+                color = Color.White.copy(alpha = 0.94f),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.34f), CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.42f), CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 2.5.dp)
             )
         }
 
         Spacer(Modifier.weight(1f))
 
-        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(vertical = 8.dp)) {
-            Text(
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            OpticalDotMatrixText(
                 text = percent?.toString() ?: "—",
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = Mono,
-                letterSpacing = (-1).sp,
-                color = Color.White
+                dotSize = if (percent == 100) 3.1.dp else 3.7.dp,
+                spacing = 1.3.dp,
+                charGap = 4.4.dp
             )
             if (percent != null) {
                 Text(
                     text = "%",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Light,
                     fontFamily = Mono,
-                    color = Color.White.copy(alpha = 0.84f),
-                    modifier = Modifier.padding(start = 2.dp, bottom = 5.dp)
+                    color = Color.White.copy(alpha = 0.80f),
+                    modifier = Modifier.padding(bottom = 1.dp)
                 )
             }
         }
 
         Spacer(Modifier.weight(1f))
 
-        // Luminous white progress bar
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(8.dp)
+                .height(5.5.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.22f))
+                .background(Color.White.copy(alpha = 0.20f))
         ) {
             val fraction = (percent ?: 0) / 100f
             if (fraction > 0f) {
@@ -868,24 +994,24 @@ private fun OpticalBatteryCard(
                         .fillMaxWidth(fraction.coerceIn(0.08f, 1f))
                         .fillMaxHeight()
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.94f))
+                        .background(Color.White.copy(alpha = 0.92f))
                 )
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(7.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Box(
                 Modifier
-                    .size(6.dp)
+                    .size(5.dp)
                     .clip(CircleShape)
-                    .background(if (snapshot.captureEnabled) Color.White else Color.White.copy(alpha = 0.45f))
+                    .background(if (snapshot.captureEnabled) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.42f))
             )
             Text(
                 text = if (snapshot.captureEnabled) tr("锁屏时钟已开启", "Lock clock on") else tr("锁屏时钟已关闭", "Lock clock off"),
-                fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.80f),
+                fontSize = 10.5.sp,
+                color = Color.White.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -908,7 +1034,7 @@ private fun OpticalNotificationCard(
     val dotColors = listOf(Color(0xFF47E6A6), Color(0xFF57C7FA), Color(0xFFFAC247))
 
     OpticalSurface(
-        modifier = modifier.heightIn(min = 176.dp),
+        modifier = modifier.heightIn(min = 152.dp),
         tone = OpticalCardTone.COBALT,
         radius = 34.dp,
         padding = 16.dp,
@@ -916,42 +1042,45 @@ private fun OpticalNotificationCard(
         clickLabel = tr("查看各应用活动通知", "View active app notifications")
     ) {
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().height(26.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(tr("安卓通知", "Alerts"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.86f))
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = Leaf,
-                    uncheckedThumbColor = Color.White.copy(alpha = 0.9f),
-                    uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
-                    uncheckedBorderColor = Color.Transparent
-                ),
-                modifier = Modifier
-                    .scale(0.80f)
-                    .semantics { contentDescription = if (isEn) "Notification Sync" else "轻量通知同步" }
-            )
+            Text(tr("安卓通知", "Alerts"), fontSize = 11.5.sp, fontWeight = FontWeight.Normal, color = Color.White.copy(alpha = 0.86f))
+            Box(Modifier.size(width = 42.dp, height = 26.dp), contentAlignment = Alignment.CenterEnd) {
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggle,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = Leaf,
+                        uncheckedThumbColor = Color.White.copy(alpha = 0.9f),
+                        uncheckedTrackColor = Color.White.copy(alpha = 0.22f),
+                        uncheckedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .scale(0.72f)
+                        .semantics { contentDescription = if (isEn) "Notification Sync" else "轻量通知同步" }
+                )
+            }
         }
 
-        Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)) {
-            Text(
+        Spacer(Modifier.weight(0.6f))
+
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            OpticalDotMatrixText(
                 text = if (authorized) "$total" else "—",
-                fontSize = 31.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = Mono,
-                color = Color.White
+                dotSize = if (total >= 100) 3.0.dp else 3.5.dp,
+                spacing = 1.3.dp,
+                charGap = 4.2.dp
             )
             if (authorized) {
                 Text(
-                    text = if (isEn) (if (total == 1) " item" else " items") else " 条",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.82f),
-                    modifier = Modifier.padding(bottom = 5.dp)
+                    text = if (isEn) (if (total == 1) "item" else "items") else "条",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = Color.White.copy(alpha = 0.78f),
+                    modifier = Modifier.padding(bottom = 1.dp)
                 )
             }
         }
@@ -961,20 +1090,20 @@ private fun OpticalNotificationCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.Black.copy(alpha = 0.22f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(Color.Black.copy(alpha = 0.14f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(15.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             if (authorized && snapshot.notifications.isNotEmpty()) {
-                snapshot.notifications.take(3).forEachIndexed { idx, (name, count) ->
+                snapshot.notifications.take(2).forEachIndexed { idx, (name, count) ->
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColors[idx % dotColors.size]))
+                        Box(Modifier.size(5.5.dp).clip(CircleShape).background(dotColors[idx % dotColors.size]))
                         Text(
                             name,
                             fontSize = 11.sp,
@@ -983,7 +1112,7 @@ private fun OpticalNotificationCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Text("$count", fontSize = 11.sp, fontFamily = Mono, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("$count", fontSize = 11.sp, fontFamily = Mono, fontWeight = FontWeight.Medium, color = Color.White)
                     }
                 }
             } else {
@@ -996,7 +1125,7 @@ private fun OpticalNotificationCard(
                             !snapshot.notificationAccess -> tr("等待同步通知", "Syncing…")
                             else -> tr("暂无活动通知", "No active alerts")
                         },
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         color = Color.White.copy(alpha = 0.78f),
                         maxLines = 2
                     )
@@ -1025,15 +1154,15 @@ private fun StandbyOpticalCard(
     val statusText = when {
         live -> "Live · ${formatLocalizedDuration(uptime, isEn)}"
         state.videoStage != null -> tr("iPhone · 连接中", "iPhone · Connecting")
-        online -> tr("已在线 · 低功耗待机", "Online · Low Power")
+        online -> tr("已在线 · 低功耗", "Online · Idle")
         running -> state.signalingStatus
         else -> tr("待机未开启", "Standby Off")
     }
     val title = when {
-        live -> tr("正在传送画面", "Streaming to iPhone")
+        live -> tr("正在传送画面", "Streaming Live")
         state.videoStage != null -> state.videoStage.label
-        online && !ready -> tr("已在线，待激活", "Online, Needs Setup")
-        online -> tr("已就绪，等待连接", "Ready for Control")
+        online && !ready -> tr("已在线，待激活", "Needs Setup")
+        online -> tr("已就绪，待连接", "Ready")
         running -> tr("正在连接信令", "Connecting…")
         else -> tr("一键开启待命", "Start Standby")
     }
@@ -1045,46 +1174,45 @@ private fun StandbyOpticalCard(
     }
 
     OpticalSurface(
-        modifier = modifier.heightIn(min = 166.dp),
-        tone = OpticalCardTone.HERO,
+        modifier = modifier.heightIn(min = 148.dp),
+        tone = OpticalCardTone.OBSIDIAN_ICE,
         radius = 34.dp,
         padding = 16.dp
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(dotTint))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(dotTint))
             Text(
                 statusText,
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
                 color = Color.White.copy(alpha = 0.76f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.height(10.dp))
-        Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White, lineHeight = 21.sp)
+        Spacer(Modifier.height(6.dp))
+        Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, color = Color.White, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (live) {
             val s = state.liveStats
             Text(
-                if (s.width > 0) "${s.width}×${s.height} · ${s.fps}fps" else tr("端到端加密传输中", "Encrypted stream active"),
-                fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.70f),
-                modifier = Modifier.padding(top = 4.dp)
+                if (s.width > 0) "${s.width}×${s.height} · ${s.fps}fps" else tr("端到端加密传输中", "Encrypted stream"),
+                fontSize = 10.5.sp,
+                color = Color.White.copy(alpha = 0.68f),
+                modifier = Modifier.padding(top = 3.dp)
             )
         }
         Spacer(Modifier.weight(1f))
-        Spacer(Modifier.height(10.dp))
         val btnColors = when {
             live -> listOf(Color(0xFFFF6476), Color(0xFFCC2038))
-            running -> listOf(Color(0x55FFFFFF), Color(0x28FFFFFF))
+            running -> listOf(Color(0x45FFFFFF), Color(0x20FFFFFF))
             else -> listOf(Color(0xFF8EFAD0), Leaf)
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 42.dp)
+                .heightIn(min = 38.dp)
                 .clip(CircleShape)
                 .background(Brush.verticalGradient(btnColors))
-                .border(1.dp, Color.White.copy(alpha = 0.46f), CircleShape)
+                .border(0.9.dp, Color.White.copy(alpha = 0.46f), CircleShape)
                 .clickable(role = Role.Button, onClick = onToggle),
             contentAlignment = Alignment.Center
         ) {
@@ -1094,8 +1222,8 @@ private fun StandbyOpticalCard(
                     running -> tr("停止待机", "Stop Standby")
                     else -> tr("开启待机", "Start Standby")
                 },
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
                 color = if (running || live) Color.White else Color(0xFF06291A)
             )
         }
@@ -1112,8 +1240,8 @@ private fun PermissionsOpticalCard(
     onClick: () -> Unit
 ) {
     OpticalSurface(
-        modifier = modifier.heightIn(min = 166.dp),
-        tone = OpticalCardTone.HERO,
+        modifier = modifier.heightIn(min = 148.dp),
+        tone = OpticalCardTone.OBSIDIAN_ICE,
         radius = 34.dp,
         padding = 16.dp,
         onClick = onClick,
@@ -1124,10 +1252,10 @@ private fun PermissionsOpticalCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(tr("免弹窗权限", "Permissions"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.86f))
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(16.dp))
+            Text(tr("免弹窗权限", "Permissions"), fontSize = 11.5.sp, fontWeight = FontWeight.Normal, color = Color.White.copy(alpha = 0.86f))
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(15.dp))
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.weight(0.5f))
         StatusPillLine(
             text = if (ready) {
                 if (isEn) "$backendName Ready" else "$backendName 已就绪"
@@ -1136,7 +1264,7 @@ private fun PermissionsOpticalCard(
             },
             accent = if (ready) Leaf else Amber
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         StatusPillLine(
             text = if (checklist.batteryOptimizationIgnored) {
                 tr("省电无限制已开", "Keep-alive active")
@@ -1145,12 +1273,12 @@ private fun PermissionsOpticalCard(
             },
             accent = if (checklist.batteryOptimizationIgnored) Leaf else Amber
         )
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.weight(0.5f))
         Text(
-            tr("点击复查 4 步向导", "Tap to review 4-step wizard"),
-            fontSize = 11.sp,
-            color = Color.White.copy(alpha = 0.66f),
-            modifier = Modifier.padding(top = 8.dp)
+            tr("点击复查 4 步向导", "Tap for 4-step wizard"),
+            fontSize = 10.5.sp,
+            color = Color.White.copy(alpha = 0.64f),
+            maxLines = 1
         )
     }
 }
@@ -1161,13 +1289,14 @@ private fun StatusPillLine(text: String, accent: Color) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.10f))
-            .padding(horizontal = 9.dp, vertical = 7.dp),
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(0.7.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Box(Modifier.width(3.dp).height(16.dp).clip(CircleShape).background(accent))
-        Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 2, lineHeight = 15.sp)
+        Box(Modifier.width(2.8.dp).height(14.dp).clip(CircleShape).background(accent))
+        Text(text, fontSize = 11.sp, fontWeight = FontWeight.Normal, color = Color.White.copy(alpha = 0.94f), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

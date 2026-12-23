@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// iOS 27 optical frosted liquid glass palette & translucent primitives (iOS 17+ compatible).
+/// iOS 27 optical frosted liquid glass palette & sculpted lens primitives (iOS 17+ compatible).
 enum DashboardInk {
     static let ink = Color(red: 0.08, green: 0.10, blue: 0.14)
     static let graphite = Color(red: 0.36, green: 0.40, blue: 0.48)
@@ -20,122 +20,84 @@ enum OpticalTilePalette {
     case slate
 }
 
-/// Smoky optical spine backdrop providing rich luminance contrast behind frosted liquid glass cards.
+/// Clean atmospheric pearl-aurora backdrop (light) & obsidian-sapphire backdrop (dark)
+/// crafted to let the milky-rimmed optical frosted glass cards float with maximum clarity.
 struct DashboardBackdrop: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let dark = scheme == .dark
         ZStack {
-            (dark
-                ? Color(red: 0.032, green: 0.044, blue: 0.072)
-                : Color(red: 0.914, green: 0.934, blue: 0.958))
+            LinearGradient(
+                colors: dark
+                    ? [
+                        Color(red: 0.03, green: 0.045, blue: 0.08),
+                        Color(red: 0.05, green: 0.07, blue: 0.125),
+                        Color(red: 0.03, green: 0.04, blue: 0.075)
+                    ]
+                    : [
+                        Color(red: 0.935, green: 0.953, blue: 0.976),
+                        Color(red: 0.910, green: 0.937, blue: 0.969),
+                        Color(red: 0.945, green: 0.957, blue: 0.976)
+                    ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
 
             GeometryReader { geo in
                 let w = geo.size.width
                 let h = geo.size.height
                 ZStack {
-                    if dark {
-                        // Luminous optical spine for OLED dark mode
-                        Ellipse()
-                            .fill(
-                                RadialGradient(
-                                    colors: [
-                                        Color(red: 0.28, green: 0.70, blue: 0.94).opacity(0.42),
-                                        Color(red: 0.52, green: 0.40, blue: 0.96).opacity(0.22),
-                                        .clear
-                                    ],
-                                    center: .center,
-                                    startRadius: 10,
-                                    endRadius: max(w, 340) * 0.62
-                                )
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    (dark ? Color(red: 0.18, green: 0.54, blue: 0.92) : Color(red: 0.54, green: 0.82, blue: 0.98))
+                                        .opacity(dark ? 0.28 : 0.40),
+                                    .clear
+                                ],
+                                center: .center,
+                                startRadius: 10,
+                                endRadius: max(w, 340) * 0.62
                             )
-                            .frame(width: w * 0.92, height: h * 0.46)
-                            .rotationEffect(.degrees(-6))
-                            .position(x: w * 0.48, y: h * 0.27)
-                            .blur(radius: 26)
+                        )
+                        .frame(width: max(w, 340) * 1.15, height: max(w, 340) * 1.15)
+                        .position(x: w * 0.14, y: h * 0.16)
+                        .blur(radius: 26)
 
-                        Ellipse()
-                            .fill(
-                                RadialGradient(
-                                    colors: [
-                                        Color(red: 0.16, green: 0.84, blue: 0.64).opacity(0.32),
-                                        Color(red: 0.92, green: 0.44, blue: 0.64).opacity(0.20),
-                                        .clear
-                                    ],
-                                    center: .center,
-                                    startRadius: 10,
-                                    endRadius: max(w, 340) * 0.58
-                                )
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    (dark ? Color(red: 0.46, green: 0.36, blue: 0.90) : Color(red: 0.72, green: 0.68, blue: 0.96))
+                                        .opacity(dark ? 0.24 : 0.34),
+                                    .clear
+                                ],
+                                center: .center,
+                                startRadius: 10,
+                                endRadius: max(w, 340) * 0.58
                             )
-                            .frame(width: w * 0.88, height: h * 0.44)
-                            .rotationEffect(.degrees(-4))
-                            .position(x: w * 0.56, y: h * 0.68)
-                            .blur(radius: 30)
-                    } else {
-                        // Mist-light smoky obsidian & teal optical refraction spine
-                        Ellipse()
-                            .fill(
-                                RadialGradient(
-                                    colors: [
-                                        Color(red: 0.05, green: 0.08, blue: 0.13).opacity(0.76),
-                                        Color(red: 0.09, green: 0.22, blue: 0.33).opacity(0.46),
-                                        .clear
-                                    ],
-                                    center: .center,
-                                    startRadius: 8,
-                                    endRadius: max(w, 340) * 0.46
-                                )
-                            )
-                            .frame(width: w * 0.62, height: h * 0.40)
-                            .rotationEffect(.degrees(-7))
-                            .position(x: w * 0.49, y: h * 0.28)
-                            .blur(radius: 24)
+                        )
+                        .frame(width: max(w, 340) * 1.05, height: max(w, 340) * 1.05)
+                        .position(x: w * 0.86, y: h * 0.38)
+                        .blur(radius: 28)
 
-                        Ellipse()
-                            .fill(
-                                RadialGradient(
-                                    colors: [
-                                        Color(red: 0.04, green: 0.07, blue: 0.11).opacity(0.80),
-                                        Color(red: 0.14, green: 0.52, blue: 0.66).opacity(0.38),
-                                        .clear
-                                    ],
-                                    center: .center,
-                                    startRadius: 8,
-                                    endRadius: max(w, 340) * 0.46
-                                )
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    (dark ? Color(red: 0.14, green: 0.68, blue: 0.56) : Color(red: 0.52, green: 0.88, blue: 0.80))
+                                        .opacity(dark ? 0.20 : 0.30),
+                                    .clear
+                                ],
+                                center: .center,
+                                startRadius: 10,
+                                endRadius: max(w, 340) * 0.56
                             )
-                            .frame(width: w * 0.62, height: h * 0.42)
-                            .rotationEffect(.degrees(-5))
-                            .position(x: w * 0.52, y: h * 0.68)
-                            .blur(radius: 26)
-
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [Color(red: 0.28, green: 0.78, blue: 0.92).opacity(0.44), .clear],
-                                    center: .center,
-                                    startRadius: 4,
-                                    endRadius: max(w, 340) * 0.42
-                                )
-                            )
-                            .frame(width: w * 0.72, height: w * 0.72)
-                            .position(x: w * 0.24, y: h * 0.44)
-                            .blur(radius: 24)
-
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [Color(red: 0.64, green: 0.50, blue: 0.90).opacity(0.32), .clear],
-                                    center: .center,
-                                    startRadius: 4,
-                                    endRadius: max(w, 340) * 0.40
-                                )
-                            )
-                            .frame(width: w * 0.68, height: w * 0.68)
-                            .position(x: w * 0.80, y: h * 0.40)
-                            .blur(radius: 24)
-                    }
+                        )
+                        .frame(width: max(w, 340) * 1.0, height: max(w, 340) * 1.0)
+                        .position(x: w * 0.30, y: h * 0.82)
+                        .blur(radius: 28)
                 }
             }
             .accessibilityHidden(true)
@@ -145,7 +107,44 @@ struct DashboardBackdrop: View {
     }
 }
 
-/// Deep frosted optical hero squircle card used on the device carousel & notification/settings panels.
+/// Sculpted thick milky-white optical frosted inner rim overlay matching the luminous lens aesthetic.
+private struct OpticalMilkyRimOverlay: View {
+    let radius: CGFloat
+    let intensity: Double
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            // Wide soft milky edge refraction vignette
+            shape
+                .stroke(Color.white.opacity(0.56 * intensity), lineWidth: 22)
+                .blur(radius: 12)
+            // Mid frosted lens thickness halo
+            shape
+                .stroke(Color.white.opacity(0.62 * intensity), lineWidth: 9)
+                .blur(radius: 4.5)
+            // Crisp specular lens catch rim
+            shape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.95 * intensity),
+                            Color.white.opacity(0.52 * intensity),
+                            Color.white.opacity(0.82 * intensity)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.2
+                )
+        }
+        .clipShape(shape)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Deep frosted optical hero squircle card with thick milky-white frosted rim,
+/// deep midnight-slate upper wash, dusty rose-violet right edge, and glacier-cyan lower glow.
 private struct OpticalHeroGlassModifier: ViewModifier {
     let radius: CGFloat
 
@@ -155,51 +154,45 @@ private struct OpticalHeroGlassModifier: ViewModifier {
             .background {
                 ZStack {
                     shape.fill(.ultraThinMaterial)
-                    shape.fill(Color(red: 0.11, green: 0.15, blue: 0.21).opacity(0.62))
+                    // Deep smoky frosted slate core
+                    shape.fill(Color(red: 0.09, green: 0.13, blue: 0.19).opacity(0.74))
+                    // Upper-left deep oceanic shadow
                     shape.fill(
                         RadialGradient(
-                            colors: [Color(red: 0.20, green: 0.26, blue: 0.35).opacity(0.65), .clear],
-                            center: UnitPoint(x: 0.16, y: 0.12),
-                            startRadius: 4,
+                            colors: [Color(red: 0.10, green: 0.15, blue: 0.22).opacity(0.75), .clear],
+                            center: UnitPoint(x: 0.20, y: 0.16),
+                            startRadius: 6,
                             endRadius: 230
                         )
                     )
+                    // Right-side warm dusty plum/mauve refraction wash
                     shape.fill(
                         RadialGradient(
-                            colors: [Color(red: 0.56, green: 0.44, blue: 0.64).opacity(0.40), .clear],
-                            center: UnitPoint(x: 0.88, y: 0.52),
-                            startRadius: 4,
+                            colors: [Color(red: 0.64, green: 0.46, blue: 0.67).opacity(0.56), .clear],
+                            center: UnitPoint(x: 0.90, y: 0.54),
+                            startRadius: 6,
                             endRadius: 210
                         )
                     )
+                    // Lower-center luminous glacier teal-cyan diffusion
                     shape.fill(
                         RadialGradient(
-                            colors: [Color(red: 0.30, green: 0.62, blue: 0.74).opacity(0.40), .clear],
-                            center: UnitPoint(x: 0.48, y: 0.98),
-                            startRadius: 4,
-                            endRadius: 210
+                            colors: [Color(red: 0.28, green: 0.72, blue: 0.82).opacity(0.68), .clear],
+                            center: UnitPoint(x: 0.48, y: 0.95),
+                            startRadius: 6,
+                            endRadius: 215
                         )
                     )
-                    // Crisp top-down specular optical rim
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.56),
-                                Color.white.opacity(0.24),
-                                Color.white.opacity(0.36)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
+                    // Signature milky-white thick frosted inner rim
+                    OpticalMilkyRimOverlay(radius: radius, intensity: 1.0)
                 }
-                .shadow(color: Color(red: 0.04, green: 0.07, blue: 0.13).opacity(0.26), radius: 24, y: 12)
+                .shadow(color: Color(red: 0.05, green: 0.09, blue: 0.16).opacity(0.24), radius: 26, y: 14)
             }
     }
 }
 
-/// Iridescent frosted optical squircle tile (matching hero card continuous rounded corners).
+/// Iridescent frosted optical squircle tile (matching hero card continuous rounded corners)
+/// with vibrant luminous inner glow and thick milky-white frosted glass rim.
 private struct OpticalTileGlassModifier: ViewModifier {
     let radius: CGFloat
     let palette: OpticalTilePalette
@@ -211,28 +204,18 @@ private struct OpticalTileGlassModifier: ViewModifier {
                 ZStack {
                     shape.fill(.ultraThinMaterial)
                     paletteGradient(in: shape)
-                    // Specular inner upper edge highlight
+                    // Subtle frosted inner optical sheen
                     shape.fill(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.24), .clear, Color.white.opacity(0.08)],
+                            colors: [Color.white.opacity(0.18), .clear, Color.white.opacity(0.10)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.68),
-                                Color.white.opacity(0.26),
-                                Color.white.opacity(0.46)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
+                    // Signature thick milky-white inner frosted edge bloom
+                    OpticalMilkyRimOverlay(radius: radius, intensity: 1.08)
                 }
-                .shadow(color: Color(red: 0.04, green: 0.08, blue: 0.14).opacity(0.20), radius: 18, y: 9)
+                .shadow(color: Color(red: 0.05, green: 0.09, blue: 0.16).opacity(0.18), radius: 20, y: 10)
             }
     }
 
@@ -240,85 +223,203 @@ private struct OpticalTileGlassModifier: ViewModifier {
     private func paletteGradient(in shape: RoundedRectangle) -> some View {
         switch palette {
         case .batteryHigh:
+            // Luminous emerald-mint upper bloom over deep misty jade-slate
             ZStack {
-                shape.fill(Color(red: 0.08, green: 0.22, blue: 0.26).opacity(0.76))
+                shape.fill(Color(red: 0.11, green: 0.25, blue: 0.28).opacity(0.76))
                 shape.fill(
                     RadialGradient(
                         colors: [
-                            Color(red: 0.14, green: 0.88, blue: 0.60).opacity(0.88),
-                            Color(red: 0.16, green: 0.66, blue: 0.62).opacity(0.56),
-                            Color(red: 0.08, green: 0.20, blue: 0.25).opacity(0.45)
+                            Color(red: 0.22, green: 0.92, blue: 0.68).opacity(0.92),
+                            Color(red: 0.22, green: 0.72, blue: 0.68).opacity(0.62),
+                            Color(red: 0.12, green: 0.24, blue: 0.28).opacity(0.42)
                         ],
-                        center: UnitPoint(x: 0.50, y: 0.06),
-                        startRadius: 6,
-                        endRadius: 190
+                        center: UnitPoint(x: 0.50, y: 0.12),
+                        startRadius: 8,
+                        endRadius: 175
+                    )
+                )
+                shape.fill(
+                    RadialGradient(
+                        colors: [Color(red: 0.58, green: 0.98, blue: 0.86).opacity(0.32), .clear],
+                        center: UnitPoint(x: 0.22, y: 0.90),
+                        startRadius: 4,
+                        endRadius: 120
                     )
                 )
             }
         case .batteryMid:
+            // Luminous golden-apricot sunset glow over warm terracotta-mist
             ZStack {
-                shape.fill(Color(red: 0.30, green: 0.18, blue: 0.10).opacity(0.78))
+                shape.fill(Color(red: 0.52, green: 0.30, blue: 0.25).opacity(0.76))
                 shape.fill(
                     RadialGradient(
                         colors: [
-                            Color(red: 1.00, green: 0.72, blue: 0.22).opacity(0.92),
-                            Color(red: 0.90, green: 0.48, blue: 0.18).opacity(0.68),
-                            Color(red: 0.34, green: 0.19, blue: 0.11).opacity(0.50)
+                            Color(red: 1.00, green: 0.70, blue: 0.24).opacity(0.96),
+                            Color(red: 0.92, green: 0.48, blue: 0.28).opacity(0.76),
+                            Color(red: 0.56, green: 0.32, blue: 0.28).opacity(0.46)
                         ],
-                        center: UnitPoint(x: 0.50, y: 0.08),
-                        startRadius: 6,
-                        endRadius: 190
+                        center: UnitPoint(x: 0.50, y: 0.88),
+                        startRadius: 8,
+                        endRadius: 175
+                    )
+                )
+                shape.fill(
+                    RadialGradient(
+                        colors: [Color(red: 1.00, green: 0.86, blue: 0.56).opacity(0.35), .clear],
+                        center: UnitPoint(x: 0.24, y: 0.16),
+                        startRadius: 4,
+                        endRadius: 115
                     )
                 )
             }
         case .batteryLow:
+            // Luminous rose-magenta-coral upper bloom over smoky berry-slate
             ZStack {
-                shape.fill(Color(red: 0.30, green: 0.09, blue: 0.15).opacity(0.82))
+                shape.fill(Color(red: 0.26, green: 0.20, blue: 0.24).opacity(0.78))
                 shape.fill(
                     RadialGradient(
                         colors: [
-                            Color(red: 1.00, green: 0.32, blue: 0.40).opacity(0.94),
-                            Color(red: 0.82, green: 0.18, blue: 0.32).opacity(0.74),
-                            Color(red: 0.32, green: 0.10, blue: 0.16).opacity(0.55)
+                            Color(red: 1.00, green: 0.34, blue: 0.72).opacity(0.94),
+                            Color(red: 0.96, green: 0.36, blue: 0.48).opacity(0.72),
+                            Color(red: 0.26, green: 0.20, blue: 0.24).opacity(0.44)
                         ],
-                        center: UnitPoint(x: 0.50, y: 0.10),
-                        startRadius: 6,
-                        endRadius: 190
+                        center: UnitPoint(x: 0.50, y: 0.12),
+                        startRadius: 8,
+                        endRadius: 175
+                    )
+                )
+                shape.fill(
+                    RadialGradient(
+                        colors: [Color(red: 1.00, green: 0.62, blue: 0.78).opacity(0.32), .clear],
+                        center: UnitPoint(x: 0.80, y: 0.88),
+                        startRadius: 4,
+                        endRadius: 110
                     )
                 )
             }
         case .cobalt:
+            // Luminous periwinkle-cobalt-indigo glow with soft pale-violet lower mist
             ZStack {
-                shape.fill(Color(red: 0.18, green: 0.23, blue: 0.36).opacity(0.74))
+                shape.fill(Color(red: 0.20, green: 0.25, blue: 0.42).opacity(0.78))
                 shape.fill(
                     RadialGradient(
                         colors: [
-                            Color(red: 0.30, green: 0.39, blue: 0.64).opacity(0.88),
-                            Color(red: 0.44, green: 0.50, blue: 0.72).opacity(0.62),
-                            Color(red: 0.58, green: 0.66, blue: 0.82).opacity(0.46)
+                            Color(red: 0.30, green: 0.38, blue: 0.68).opacity(0.92),
+                            Color(red: 0.46, green: 0.52, blue: 0.76).opacity(0.68),
+                            Color(red: 0.68, green: 0.74, blue: 0.88).opacity(0.50)
                         ],
-                        center: UnitPoint(x: 0.50, y: 0.08),
-                        startRadius: 6,
-                        endRadius: 195
+                        center: UnitPoint(x: 0.46, y: 0.18),
+                        startRadius: 8,
+                        endRadius: 180
                     )
                 )
+                // Delicate translucent orbital arc (signature detail from optical glass card)
+                Canvas { context, size in
+                    var arc = Path()
+                    arc.move(to: CGPoint(x: size.width * 0.28, y: size.height * 0.96))
+                    arc.addQuadCurve(
+                        to: CGPoint(x: size.width * 1.02, y: size.height * 0.58),
+                        control: CGPoint(x: size.width * 0.54, y: size.height * 0.42)
+                    )
+                    context.stroke(arc, with: .color(.white.opacity(0.36)), lineWidth: 1.0)
+                }
+                .clipShape(shape)
+                .allowsHitTesting(false)
             }
         case .slate:
             ZStack {
-                shape.fill(Color(red: 0.16, green: 0.20, blue: 0.27).opacity(0.76))
+                shape.fill(Color(red: 0.18, green: 0.22, blue: 0.30).opacity(0.78))
                 shape.fill(
                     RadialGradient(
                         colors: [
-                            Color(red: 0.38, green: 0.46, blue: 0.58).opacity(0.66),
-                            Color(red: 0.18, green: 0.23, blue: 0.30).opacity(0.54)
+                            Color(red: 0.44, green: 0.52, blue: 0.64).opacity(0.68),
+                            Color(red: 0.20, green: 0.25, blue: 0.33).opacity(0.52)
                         ],
-                        center: UnitPoint(x: 0.50, y: 0.12),
+                        center: UnitPoint(x: 0.50, y: 0.14),
                         startRadius: 6,
-                        endRadius: 185
+                        endRadius: 175
                     )
                 )
             }
         }
+    }
+}
+
+/// Crisp glowing 5×7 LED dot-matrix numeral view for battery percentage & notification counts.
+struct OpticalDotMatrixText: View {
+    let text: String
+    var dotSize: CGFloat = 4.4
+    var spacing: CGFloat = 1.6
+    var charGap: CGFloat = 5.5
+
+    private static let glyphs: [Character: [UInt8]] = [
+        "0": [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+        "1": [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        "2": [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+        "3": [0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110],
+        "4": [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        "5": [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        "6": [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
+        "7": [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+        "8": [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+        "9": [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
+        ".": [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
+        "-": [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+        "—": [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+        "%": [0b11001, 0b11010, 0b00100, 0b01000, 0b10011, 0b00011, 0b00000]
+    ]
+
+    private func columns(for ch: Character) -> Int {
+        ch == "." ? 2 : 5
+    }
+
+    private var totalWidth: CGFloat {
+        let step = dotSize + spacing
+        var width: CGFloat = 0
+        for (idx, ch) in text.enumerated() {
+            let cols = CGFloat(columns(for: ch))
+            width += cols * step - spacing
+            if idx + 1 < text.count { width += charGap }
+        }
+        return max(dotSize, width)
+    }
+
+    private var totalHeight: CGFloat {
+        7 * (dotSize + spacing) - spacing
+    }
+
+    var body: some View {
+        Canvas { context, _ in
+            let step = dotSize + spacing
+            var cursorX: CGFloat = 0
+            for (idx, ch) in text.enumerated() {
+                let rows = Self.glyphs[ch] ?? Self.glyphs["—"]!
+                let cols = columns(for: ch)
+                for r in 0..<7 {
+                    let rowMask = rows[r]
+                    for c in 0..<cols {
+                        let bitShift = (ch == "." ? (3 - c) : (4 - c))
+                        guard ((rowMask >> bitShift) & 1) == 1 else { continue }
+                        let cx = cursorX + CGFloat(c) * step + dotSize * 0.5
+                        let cy = CGFloat(r) * step + dotSize * 0.5
+
+                        // Soft luminous LED bloom
+                        let haloR = dotSize * 1.15
+                        let haloRect = CGRect(x: cx - haloR, y: cy - haloR, width: haloR * 2, height: haloR * 2)
+                        context.fill(Path(ellipseIn: haloRect), with: .color(.white.opacity(0.24)))
+
+                        // Crisp glowing pixel core
+                        let coreR = dotSize * 0.48
+                        let coreRect = CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)
+                        context.fill(Path(ellipseIn: coreRect), with: .color(.white.opacity(0.96)))
+                    }
+                }
+                cursorX += CGFloat(cols) * step - spacing
+                if idx + 1 < text.count { cursorX += charGap }
+            }
+        }
+        .frame(width: totalWidth, height: totalHeight)
+        .accessibilityLabel(text)
     }
 }
 
@@ -337,7 +438,7 @@ private struct LiquidGlassDockModifier: ViewModifier {
                         LinearGradient(
                             colors: dark
                                 ? [Color.white.opacity(0.20), Color(red: 0.07, green: 0.09, blue: 0.15).opacity(0.58)]
-                                : [Color.white.opacity(0.80), Color(red: 0.92, green: 0.95, blue: 0.98).opacity(0.54)],
+                                : [Color.white.opacity(0.84), Color(red: 0.93, green: 0.96, blue: 0.99).opacity(0.60)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -345,8 +446,8 @@ private struct LiquidGlassDockModifier: ViewModifier {
                     shape.strokeBorder(
                         LinearGradient(
                             colors: dark
-                                ? [Color.white.opacity(0.36), Color.white.opacity(0.14), Color.white.opacity(0.26)]
-                                : [Color.white.opacity(0.96), Color.white.opacity(0.55), Color.white.opacity(0.86)],
+                                ? [Color.white.opacity(0.38), Color.white.opacity(0.14), Color.white.opacity(0.28)]
+                                : [Color.white.opacity(0.98), Color.white.opacity(0.58), Color.white.opacity(0.88)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
@@ -354,7 +455,7 @@ private struct LiquidGlassDockModifier: ViewModifier {
                     )
                 }
                 .shadow(
-                    color: Color.black.opacity(dark ? 0.52 : 0.16),
+                    color: Color.black.opacity(dark ? 0.52 : 0.14),
                     radius: dark ? 22 : 18,
                     y: 10
                 )
@@ -380,7 +481,7 @@ private struct LiquidGlassCardModifier: ViewModifier {
                         LinearGradient(
                             colors: dark
                                 ? [Color.white.opacity(0.12), Color.white.opacity(0.03)]
-                                : [Color.white.opacity(0.76), Color.white.opacity(0.42)],
+                                : [Color.white.opacity(0.78), Color.white.opacity(0.46)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -398,7 +499,7 @@ private struct LiquidGlassCardModifier: ViewModifier {
                         LinearGradient(
                             colors: dark
                                 ? [Color.white.opacity(0.36), Color.white.opacity(0.08), Color.white.opacity(0.18)]
-                                : [Color.white.opacity(0.95), Color.white.opacity(0.36), Color.white.opacity(0.74)],
+                                : [Color.white.opacity(0.95), Color.white.opacity(0.38), Color.white.opacity(0.76)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
@@ -406,7 +507,7 @@ private struct LiquidGlassCardModifier: ViewModifier {
                     )
                 }
                 .shadow(
-                    color: Color.black.opacity(dark ? (elevated ? 0.44 : 0.28) : (elevated ? 0.10 : 0.05)),
+                    color: Color.black.opacity(dark ? (elevated ? 0.44 : 0.28) : (elevated ? 0.09 : 0.05)),
                     radius: elevated ? 20 : 12,
                     y: elevated ? 10 : 6
                 )
@@ -429,7 +530,7 @@ private struct LiquidGlassCapsuleModifier: ViewModifier {
                         LinearGradient(
                             colors: dark
                                 ? [Color.white.opacity(0.16), Color.white.opacity(0.04)]
-                                : [Color.white.opacity(0.82), Color.white.opacity(0.46)],
+                                : [Color.white.opacity(0.84), Color.white.opacity(0.50)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -447,14 +548,14 @@ private struct LiquidGlassCapsuleModifier: ViewModifier {
                         LinearGradient(
                             colors: dark
                                 ? [Color.white.opacity(0.38), Color.white.opacity(0.12), Color.white.opacity(0.24)]
-                                : [Color.white.opacity(0.96), Color.white.opacity(0.44), Color.white.opacity(0.76)],
+                                : [Color.white.opacity(0.96), Color.white.opacity(0.46), Color.white.opacity(0.78)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
                         lineWidth: 1
                     )
                 }
-                .shadow(color: Color.black.opacity(dark ? 0.30 : 0.08), radius: 10, y: 5)
+                .shadow(color: Color.black.opacity(dark ? 0.30 : 0.07), radius: 10, y: 5)
             }
     }
 }

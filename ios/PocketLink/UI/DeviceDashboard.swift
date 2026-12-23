@@ -47,9 +47,9 @@ enum DashboardDate {
     }
 }
 
-/// Optical frosted squircle hero card (Scheme 2):
-/// Device name + real-time Online/Offline indicator + hairline ↗ connect +
-/// interactive Mon–Sun glowing Bezier usage curve + localized period switcher.
+/// Sculpted milky-rimmed optical hero card:
+/// Airy typography + real-time Online/Offline status + hairline ↗ orb +
+/// feathered fine white Bezier curve + glassy focus lens + whisper-thin Mon–Sun day rings.
 struct OpticalDeviceHeroCard<MenuContent: View>: View {
     let device: PairedDevice
     let snapshot: RemoteDashboard?
@@ -103,12 +103,13 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            // Top Row: Device Name + Live Presence + Menu + Hairline Connect Orb
+            // Top Row: Airy Regular Title + Live Presence + Hairline Menu & ↗ Orb
             HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(device.name)
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 19, weight: .regular))
+                        .tracking(-0.2)
+                        .foregroundStyle(.white.opacity(0.95))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
 
@@ -117,8 +118,8 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                         TimelineView(.everyMinute) { timeline in
                             let zone = snapshot?.timeZone ?? .current
                             Text("\(DashboardDate.text(timeline.date, zone: zone, format: "HH:mm", en: isEn)) · \(qualityLabel)")
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.62))
+                                .font(.system(size: 11, weight: .regular).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.58))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
@@ -132,28 +133,28 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                         menuContent()
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
-                            .frame(width: 36, height: 36)
-                            .background(.white.opacity(0.10), in: Circle())
-                            .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .frame(width: 34, height: 34)
+                            .background(.white.opacity(0.06), in: Circle())
+                            .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 0.85))
                     }
                     .accessibilityLabel(L("设备选项", "Device options", en: isEn))
 
                     Button(action: onConnect) {
                         Image(systemName: needsReview ? "gearshape" : "arrow.up.right")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 42, height: 42)
+                            .font(.system(size: 15, weight: .light))
+                            .foregroundStyle(.white.opacity(0.94))
+                            .frame(width: 44, height: 44)
                             .background(
                                 Circle()
-                                    .fill(presence == .online ? DashboardInk.green.opacity(0.24) : Color.white.opacity(0.11))
+                                    .fill(presence == .online ? Color.white.opacity(0.10) : Color.white.opacity(0.05))
                             )
                             .overlay(
                                 Circle()
                                     .strokeBorder(
-                                        presence == .online ? DashboardInk.green.opacity(0.75) : Color.white.opacity(0.45),
-                                        lineWidth: 1.1
+                                        presence == .online ? Color.white.opacity(0.46) : Color.white.opacity(0.30),
+                                        lineWidth: 0.9
                                     )
                             )
                     }
@@ -166,14 +167,14 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                 }
             }
 
-            // Interactive Glowing Bezier Usage Curve (Mon–Sun)
+            // Feather-Faded Delicate Glowing White Bezier Curve + Glassy Focus Lens
             OpticalUsageCurveView(
                 weekSeconds: weekSeconds,
                 selectedDay: max(0, min(6, selectedDay))
             )
-            .frame(height: 72)
+            .frame(height: 76)
 
-            // 7 Circular Mon–Sun Selector Buttons
+            // 7 Whisper-Thin Circular Day Buttons (Mon–Sun)
             HStack(spacing: 0) {
                 ForEach(0..<7, id: \.self) { day in
                     let isSelected = day == max(0, min(6, selectedDay))
@@ -183,21 +184,21 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                         }
                     } label: {
                         Text(days[day])
-                            .font(.system(size: 11, weight: isSelected ? .bold : .semibold))
-                            .foregroundStyle(isSelected ? Color(red: 0.08, green: 0.11, blue: 0.16) : .white.opacity(0.72))
+                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? Color(red: 0.08, green: 0.11, blue: 0.16) : .white.opacity(0.58))
                             .frame(width: 30, height: 30)
                             .background {
                                 if isSelected {
                                     Circle()
                                         .fill(Color.white)
-                                        .shadow(color: .white.opacity(0.42), radius: 6, y: 2)
+                                        .shadow(color: .white.opacity(0.52), radius: 8, y: 1)
                                 } else {
                                     Circle()
-                                        .fill(Color.white.opacity(0.04))
-                                        .overlay(Circle().strokeBorder(.white.opacity(0.26), lineWidth: 1))
+                                        .fill(Color.white.opacity(0.03))
+                                        .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 0.8))
                                 }
                             }
-                            .scaleEffect(isSelected ? 1.06 : 1.0)
+                            .scaleEffect(isSelected ? 1.05 : 1.0)
                     }
                     .buttonStyle(.plain)
                     .frame(maxWidth: .infinity)
@@ -205,7 +206,7 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                 }
             }
 
-            // Bottom Period Switcher Row (< 累计 56 分钟 · 周三 12 分钟 >)
+            // Bottom Airy Period Switcher (< 今日 6 分钟 · 周三 6 分钟 >)
             HStack(spacing: 8) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
@@ -213,17 +214,17 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                     }
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.74))
-                        .frame(width: 26, height: 26)
+                        .font(.system(size: 11, weight: .light))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .frame(width: 26, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("上一个统计周期", "Previous period", en: isEn))
 
                 Text("\(periodTitleAndValue) · \(selectedDayLabel)")
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.90))
+                    .font(.system(size: 12, weight: .regular).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.86))
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
                     .contentTransition(.numericText())
@@ -234,18 +235,18 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
                     }
                 } label: {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.74))
-                        .frame(width: 26, height: 26)
+                        .font(.system(size: 11, weight: .light))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .frame(width: 26, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("下一个统计周期", "Next period", en: isEn))
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
-        .opticalHeroGlass(radius: 34)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
+        .opticalHeroGlass(radius: 36)
     }
 }
 
@@ -266,37 +267,37 @@ struct PresenceStatusBadge: View {
     private var dotColor: Color {
         switch state {
         case .online: return DashboardInk.green
-        case .offline: return Color.white.opacity(0.45)
+        case .offline: return Color.white.opacity(0.42)
         case .checking: return DashboardInk.amber
         }
     }
 
     private var textColor: Color {
         switch state {
-        case .online: return Color(red: 0.56, green: 0.98, blue: 0.80)
-        case .offline: return Color.white.opacity(0.58)
+        case .online: return Color(red: 0.58, green: 0.98, blue: 0.82)
+        case .offline: return Color.white.opacity(0.56)
         case .checking: return Color(red: 1.0, green: 0.84, blue: 0.55)
         }
     }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             ZStack {
                 if state == .online {
                     Circle()
                         .fill(dotColor.opacity(0.42))
-                        .frame(width: pulsing ? 13 : 7, height: pulsing ? 13 : 7)
+                        .frame(width: pulsing ? 12 : 6, height: pulsing ? 12 : 6)
                         .opacity(pulsing ? 0 : 0.9)
                         .animation(.easeOut(duration: 1.8).repeatForever(autoreverses: false), value: pulsing)
                 }
                 Circle()
                     .fill(dotColor)
-                    .frame(width: 6.5, height: 6.5)
+                    .frame(width: 6, height: 6)
             }
-            .frame(width: 12, height: 12)
+            .frame(width: 11, height: 11)
 
             Text(label)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(textColor)
         }
         .onAppear {
@@ -308,7 +309,7 @@ struct PresenceStatusBadge: View {
     }
 }
 
-/// Smooth luminous Bezier curve with optical focus lens aligned to Mon–Sun points.
+/// Delicate feathered white Bezier curve with glassy optical focus lens aligned to Mon–Sun points.
 private struct OpticalUsageCurveView: View {
     let weekSeconds: [Int]
     let selectedDay: Int
@@ -318,7 +319,7 @@ private struct OpticalUsageCurveView: View {
             let w = max(1, geo.size.width)
             let h = max(1, geo.size.height)
             let insetX: CGFloat = 15
-            let topPad: CGFloat = 14
+            let topPad: CGFloat = 16
             let bottomLineY = h - 10
             let peak = CGFloat(max(weekSeconds.max() ?? 0, 60))
             let hasAny = weekSeconds.contains { $0 > 0 }
@@ -326,7 +327,7 @@ private struct OpticalUsageCurveView: View {
             let points: [CGPoint] = (0..<7).map { idx in
                 let x = insetX + (CGFloat(idx) / 6.0) * max(1, w - insetX * 2)
                 let val = weekSeconds.indices.contains(idx) ? CGFloat(max(0, weekSeconds[idx])) : 0
-                let norm: CGFloat = hasAny ? (val / peak) : 0.14
+                let norm: CGFloat = hasAny ? (val / peak) : 0.16
                 let y = bottomLineY - norm * (bottomLineY - topPad)
                 return CGPoint(x: x, y: y)
             }
@@ -334,17 +335,19 @@ private struct OpticalUsageCurveView: View {
 
             ZStack {
                 Canvas { context, size in
-                    for guideY in [bottomLineY, topPad + (bottomLineY - topPad) * 0.48] {
+                    // Two whisper-thin dotted reference baselines
+                    for (idx, guideY) in [bottomLineY, topPad + (bottomLineY - topPad) * 0.46].enumerated() {
                         var guide = Path()
-                        guide.move(to: CGPoint(x: 4, y: guideY))
-                        guide.addLine(to: CGPoint(x: size.width - 4, y: guideY))
+                        guide.move(to: CGPoint(x: 2, y: guideY))
+                        guide.addLine(to: CGPoint(x: size.width - 2, y: guideY))
                         context.stroke(
                             guide,
-                            with: .color(.white.opacity(guideY == bottomLineY ? 0.22 : 0.11)),
-                            style: StrokeStyle(lineWidth: 1, dash: [2.5, 3.5])
+                            with: .color(.white.opacity(idx == 0 ? 0.18 : 0.11)),
+                            style: StrokeStyle(lineWidth: 0.85, dash: [1.5, 3.5])
                         )
                     }
 
+                    // Smooth cubic midpoint Bezier curve
                     var curve = Path()
                     if let first = points.first {
                         curve.move(to: first)
@@ -360,35 +363,48 @@ private struct OpticalUsageCurveView: View {
                         }
                     }
 
+                    // Feathered horizontal gradient fading gently at the far left & right ends
+                    let featheredStroke = GraphicsContext.Shading.linearGradient(
+                        Gradient(stops: [
+                            .init(color: .white.opacity(0.18), location: 0.0),
+                            .init(color: .white.opacity(0.92), location: 0.22),
+                            .init(color: .white.opacity(0.95), location: 0.78),
+                            .init(color: .white.opacity(0.18), location: 1.0)
+                        ]),
+                        startPoint: CGPoint(x: 0, y: 0),
+                        endPoint: CGPoint(x: size.width, y: 0)
+                    )
+
                     context.stroke(
                         curve,
-                        with: .color(.white.opacity(0.24)),
-                        style: StrokeStyle(lineWidth: 5.0, lineCap: .round, lineJoin: .round)
+                        with: .color(.white.opacity(0.16)),
+                        style: StrokeStyle(lineWidth: 3.6, lineCap: .round, lineJoin: .round)
                     )
                     context.stroke(
                         curve,
-                        with: .color(.white.opacity(0.92)),
-                        style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round)
+                        with: featheredStroke,
+                        style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
                     )
                 }
 
+                // Razor-thin vertical dotted stem + glassy focus lens
                 Path { path in
                     path.move(to: CGPoint(x: focus.x, y: focus.y + 4))
                     path.addLine(to: CGPoint(x: focus.x, y: bottomLineY))
                 }
-                .stroke(Color.white.opacity(0.62), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5]))
+                .stroke(Color.white.opacity(0.56), style: StrokeStyle(lineWidth: 0.85, dash: [1.5, 2.5]))
 
                 ZStack {
                     Circle()
-                        .fill(Color.white.opacity(0.18))
-                        .frame(width: 22, height: 22)
+                        .fill(Color.white.opacity(0.14))
+                        .frame(width: 26, height: 26)
                     Circle()
-                        .strokeBorder(Color.white.opacity(0.64), lineWidth: 1)
-                        .frame(width: 22, height: 22)
+                        .strokeBorder(Color.white.opacity(0.52), lineWidth: 0.85)
+                        .frame(width: 26, height: 26)
                     Circle()
                         .fill(Color.white)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: .white.opacity(0.85), radius: 5)
+                        .frame(width: 5, height: 5)
+                        .shadow(color: .white.opacity(0.92), radius: 5)
                 }
                 .position(focus)
             }
@@ -398,9 +414,9 @@ private struct OpticalUsageCurveView: View {
     }
 }
 
-/// Scheme 2 Lower Left Optical Card (matching 34pt squircle rounded corners):
-/// Background color dynamically shifts with battery level:
-/// 0–25% Coral-Crimson (Low), 26–65% Golden-Amber (Medium), 66–100% Emerald-Jade (High), nil Slate.
+/// Sculpted milky-rimmed optical Battery tile (34pt continuous rounded corners, NOT capsule):
+/// Dynamic 3-tier chromatic glass glow (Low Coral-Rose / Mid Golden-Sunset / High Emerald-Mint) +
+/// real glowing 5×7 LED dot-matrix numeral readout!
 struct OpticalBatteryTile: View {
     let snapshot: RemoteDashboard?
     let onOpenClockDetail: () -> Void
@@ -434,32 +450,33 @@ struct OpticalBatteryTile: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Text(L("设备电量", "Battery", en: isEn))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(.white.opacity(0.86))
                     Spacer(minLength: 4)
                     Text(statusTag)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.94))
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.92))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
-                        .background(.white.opacity(0.16), in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.34), lineWidth: 0.75))
+                        .background(.white.opacity(0.10), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.42), lineWidth: 0.8))
                         .lineLimit(1)
                 }
 
                 Spacer(minLength: 4)
 
-                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                    Text(charge.map { "\($0)" } ?? "—")
-                        .font(.system(size: 36, weight: .bold, design: .monospaced))
-                        .tracking(-1.0)
-                        .foregroundStyle(.white)
-                        .shadow(color: .white.opacity(0.55), radius: 8)
-                        .contentTransition(.numericText())
+                HStack(alignment: .bottom, spacing: 4) {
+                    OpticalDotMatrixText(
+                        text: charge.map { "\($0)" } ?? "—",
+                        dotSize: charge == 100 ? 3.2 : 3.8,
+                        spacing: 1.4,
+                        charGap: 4.8
+                    )
                     if charge != nil {
                         Text("%")
-                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.84))
+                            .font(.system(size: 13, weight: .light, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .padding(.bottom, 1)
                     }
                 }
 
@@ -470,31 +487,31 @@ struct OpticalBatteryTile: View {
                         let fraction = CGFloat(charge ?? 0) / 100.0
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(Color.white.opacity(0.22))
+                                .fill(Color.white.opacity(0.20))
                             if fraction > 0 {
                                 Capsule()
-                                    .fill(Color.white.opacity(0.94))
-                                    .frame(width: max(10, geo.size.width * fraction))
-                                    .shadow(color: .white.opacity(0.52), radius: 5)
+                                    .fill(Color.white.opacity(0.92))
+                                    .frame(width: max(8, geo.size.width * fraction))
+                                    .shadow(color: .white.opacity(0.60), radius: 5)
                             }
                         }
                     }
-                    .frame(height: 8)
+                    .frame(height: 5.5)
 
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(snapshot?.captureEnabled == true ? Color.white : Color.white.opacity(0.45))
-                            .frame(width: 6, height: 6)
+                            .fill(snapshot?.captureEnabled == true ? Color.white.opacity(0.92) : Color.white.opacity(0.42))
+                            .frame(width: 5, height: 5)
                         Text(clockFooterText)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.80))
+                            .font(.system(size: 10.5, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.78))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 174, alignment: .topLeading)
-            .padding(16)
+            .padding(18)
             .opticalTileGlass(radius: 34, palette: palette)
             .animation(.easeInOut(duration: 0.35), value: charge)
             .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
@@ -511,17 +528,17 @@ struct OpticalBatteryTile: View {
     }
 }
 
-/// Scheme 2 Lower Right Optical Card (matching 34pt squircle rounded corners):
-/// Android notification count + top 3 per-app breakdown inside a frosted inner panel.
+/// Sculpted milky-rimmed optical Notifications tile (34pt continuous rounded corners, NOT capsule):
+/// Cobalt-indigo luminous glass + orbital arc + real glowing 5×7 LED dot-matrix count + clean app breakdown.
 struct OpticalNotificationTile: View {
     let snapshot: RemoteDashboard?
     let onOpenNotifications: () -> Void
     @Environment(\.appEnglish) private var isEn
 
     private let dotColors: [Color] = [
-        Color(red: 0.28, green: 0.90, blue: 0.65),
-        Color(red: 0.34, green: 0.78, blue: 0.98),
-        Color(red: 0.98, green: 0.76, blue: 0.28)
+        Color(red: 0.34, green: 0.94, blue: 0.70),
+        Color(red: 0.42, green: 0.82, blue: 1.00),
+        Color(red: 1.00, green: 0.78, blue: 0.34)
     ]
 
     private var totalCount: Int {
@@ -534,29 +551,28 @@ struct OpticalNotificationTile: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Text(L("安卓通知", "Alerts", en: isEn))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(.white.opacity(0.86))
                     Spacer(minLength: 4)
                     Image(systemName: "arrow.up.right")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .font(.system(size: 11, weight: .light))
+                        .foregroundStyle(.white.opacity(0.84))
                 }
 
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                HStack(alignment: .bottom, spacing: 5) {
                     if let snapshot, snapshot.notificationAccess {
-                        Text("\(totalCount)")
-                            .font(.system(size: 32, weight: .bold, design: .monospaced))
-                            .tracking(-0.8)
-                            .foregroundStyle(.white)
-                            .shadow(color: .white.opacity(0.55), radius: 8)
-                            .contentTransition(.numericText())
+                        OpticalDotMatrixText(
+                            text: "\(totalCount)",
+                            dotSize: totalCount >= 100 ? 3.1 : 3.6,
+                            spacing: 1.4,
+                            charGap: 4.6
+                        )
                         Text(L("条", totalCount == 1 ? "item" : "items", en: isEn))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.82))
+                            .font(.system(size: 11.5, weight: .regular))
+                            .foregroundStyle(.white.opacity(0.76))
+                            .padding(.bottom, 1)
                     } else {
-                        Text("—")
-                            .font(.system(size: 32, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.9))
+                        OpticalDotMatrixText(text: "—", dotSize: 3.6, spacing: 1.4, charGap: 4.6)
                     }
                 }
 
@@ -568,25 +584,25 @@ struct OpticalNotificationTile: View {
                             HStack(spacing: 6) {
                                 Circle()
                                     .fill(dotColors[index % dotColors.count])
-                                    .frame(width: 6, height: 6)
+                                    .frame(width: 5.5, height: 5.5)
                                 Text(app.name)
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(.system(size: 11, weight: .regular))
                                     .foregroundStyle(.white.opacity(0.92))
                                     .lineLimit(1)
                                 Spacer(minLength: 2)
                                 Text("\(app.count)")
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
                                     .foregroundStyle(.white)
                             }
                         }
                     } else {
                         HStack(spacing: 6) {
                             Image(systemName: snapshot?.notificationAccess == true ? "bell" : "bell.slash")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.70))
+                                .font(.system(size: 11, weight: .light))
+                                .foregroundStyle(.white.opacity(0.72))
                             Text(emptyMessage)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.76))
+                                .font(.system(size: 10.5, weight: .regular))
+                                .foregroundStyle(.white.opacity(0.78))
                                 .lineLimit(2)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -595,17 +611,17 @@ struct OpticalNotificationTile: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .background(
-                    Color.black.opacity(0.20),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    Color.black.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: 15, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(.white.opacity(0.16), lineWidth: 0.75)
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(.white.opacity(0.24), lineWidth: 0.75)
                 )
                 .privacySensitive()
             }
             .frame(maxWidth: .infinity, minHeight: 174, alignment: .topLeading)
-            .padding(16)
+            .padding(18)
             .opticalTileGlass(radius: 34, palette: .cobalt)
             .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         }
@@ -630,10 +646,10 @@ struct OpticalNotificationsTabView: View {
     @Environment(\.appEnglish) private var isEn
 
     private let dotColors: [Color] = [
-        Color(red: 0.28, green: 0.90, blue: 0.65),
-        Color(red: 0.34, green: 0.78, blue: 0.98),
-        Color(red: 0.98, green: 0.76, blue: 0.28),
-        Color(red: 0.74, green: 0.56, blue: 0.98)
+        Color(red: 0.34, green: 0.94, blue: 0.70),
+        Color(red: 0.42, green: 0.82, blue: 1.00),
+        Color(red: 1.00, green: 0.78, blue: 0.34),
+        Color(red: 0.76, green: 0.60, blue: 0.98)
     ]
 
     private var currentDevice: PairedDevice? {
@@ -691,11 +707,11 @@ struct OpticalNotificationsTabView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
                         Text("\(device.name) · \(L("活动通知", "Active Alerts", en: isEn))")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.84))
+                            .font(.subheadline.weight(.regular))
+                            .foregroundStyle(.white.opacity(0.86))
                         Spacer()
                         Text(isEn ? "\(total)" : "\(total) 条")
-                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .font(.subheadline.weight(.medium).monospacedDigit())
                             .foregroundStyle(.white)
                     }
 
@@ -706,7 +722,7 @@ struct OpticalNotificationsTabView: View {
                                     .font(.title2)
                                     .foregroundStyle(.white.opacity(0.55))
                                 Text(L("当前暂无活动通知", "No active notifications", en: isEn))
-                                    .font(.subheadline.weight(.medium))
+                                    .font(.subheadline.weight(.regular))
                                     .foregroundStyle(.white.opacity(0.75))
                             }
                             .frame(maxWidth: .infinity)
@@ -720,18 +736,18 @@ struct OpticalNotificationsTabView: View {
                                     HStack(spacing: 10) {
                                         Circle()
                                             .fill(dotColors[index % dotColors.count])
-                                            .frame(width: 9, height: 9)
+                                            .frame(width: 8, height: 8)
                                         Text(app.name)
-                                            .font(.subheadline.weight(.medium))
+                                            .font(.subheadline.weight(.regular))
                                             .foregroundStyle(.white)
                                         Spacer()
                                         Text(isEn ? "\(app.count)" : "\(app.count) 条")
-                                            .font(.caption.weight(.bold).monospacedDigit())
+                                            .font(.caption.weight(.medium).monospacedDigit())
                                             .foregroundStyle(.white)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 4)
-                                            .background(.white.opacity(0.14), in: Capsule())
-                                            .overlay(Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.75))
+                                            .background(.white.opacity(0.10), in: Capsule())
+                                            .overlay(Capsule().strokeBorder(.white.opacity(0.32), lineWidth: 0.75))
                                     }
                                     .padding(.vertical, 11)
                                 }
@@ -767,8 +783,8 @@ struct OpticalNotificationsTabView: View {
                         PresenceStatusBadge(state: presence.state(for: device.id))
                     }
                 }
-                .padding(20)
-                .opticalHeroGlass(radius: 34)
+                .padding(22)
+                .opticalHeroGlass(radius: 36)
 
                 Text(L("统计上次连接时安卓通知栏中仍保留的活动通知条数，应用内已读消息不计入；多设备在首页横拖切换时，此处会自动同步对应手机的通知。",
                        "Counts reflect active notifications present in the Android shade during your last connection and follow whichever device you select on the Devices tab.", en: isEn))
@@ -791,7 +807,7 @@ struct OpticalNotificationsTabView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 44)
                 .padding(.horizontal, 20)
-                .opticalHeroGlass(radius: 34)
+                .opticalHeroGlass(radius: 36)
             }
         }
     }

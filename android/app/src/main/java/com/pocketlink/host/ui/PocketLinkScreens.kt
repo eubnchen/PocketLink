@@ -1202,9 +1202,10 @@ private fun SettingsPageScreen(
             Surface(
                 color = CardBg,
                 shape = RoundedCornerShape(28.dp),
-                border = BorderStroke(1.dp, BorderColor)
+                border = BorderStroke(1.dp, BorderColor),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingHeading("00", tr("外观与语言", "Appearance & Language"))
                     Text(tr("深浅色主题", "Theme"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1292,9 +1293,10 @@ private fun SettingsPageScreen(
             Surface(
                 color = CardBg,
                 shape = RoundedCornerShape(28.dp),
-                border = BorderStroke(1.dp, BorderColor)
+                border = BorderStroke(1.dp, BorderColor),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingHeading("01", tr("连接与设备", "Connection & Device"))
                     WorkerFields(worker)
                     OutlinedTextField(
@@ -1324,9 +1326,10 @@ private fun SettingsPageScreen(
             Surface(
                 color = CardBg,
                 shape = RoundedCornerShape(28.dp),
-                border = BorderStroke(1.dp, BorderColor)
+                border = BorderStroke(1.dp, BorderColor),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingHeading("02", tr("默认远控画质", "Default Video Quality"))
                     val enLabels = listOf("Saver", "Balanced", "HD", "Ultra")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1354,9 +1357,10 @@ private fun SettingsPageScreen(
             Surface(
                 color = CardBg,
                 shape = RoundedCornerShape(28.dp),
-                border = BorderStroke(1.dp, BorderColor)
+                border = BorderStroke(1.dp, BorderColor),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingHeading("03", tr("激活方式与维护", "Activation & Maintenance"))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(

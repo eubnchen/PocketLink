@@ -27,10 +27,10 @@ private val LiquidLight = lightColorScheme(
     secondary = Color(0xFF14B87A), onSecondary = Color.White,
     secondaryContainer = Color(0xFFD5F7E8), onSecondaryContainer = Color(0xFF09422C),
     tertiary = Color(0xFFD97706), error = Color(0xFFE0314B),
-    background = Color(0xFFE9EEF4), onBackground = Color(0xFF101622),
-    surface = Color(0xE8FFFFFF), onSurface = Color(0xFF101622),
-    surfaceContainerHigh = Color(0xF4FFFFFF),
-    surfaceVariant = Color(0xD4E3ECF6), onSurfaceVariant = Color(0xFF4F5D73),
+    background = Color(0xFFEEF3F9), onBackground = Color(0xFF101622),
+    surface = Color(0xEAFFFFFF), onSurface = Color(0xFF101622),
+    surfaceContainerHigh = Color(0xF5FFFFFF),
+    surfaceVariant = Color(0xD4E5EEF8), onSurfaceVariant = Color(0xFF4F5D73),
     outline = Color(0xFF7B8AA3), outlineVariant = Color(0xA6FFFFFF)
 )
 
@@ -39,7 +39,7 @@ private val LiquidDark = darkColorScheme(
     secondary = Color(0xFF34D89B), onSecondary = Color(0xFF062519),
     secondaryContainer = Color(0xFF143C30), onSecondaryContainer = Color(0xFFC8FBE6),
     tertiary = Color(0xFFFFB24D), error = Color(0xFFFF6678),
-    background = Color(0xFF080B12), onBackground = Color(0xFFF2F6FF),
+    background = Color(0xFF080C15), onBackground = Color(0xFFF2F6FF),
     surface = Color(0xD4141C2C), onSurface = Color(0xFFF2F6FF),
     surfaceContainerHigh = Color(0xE61A2438),
     surfaceVariant = Color(0xC21E2A40), onSurfaceVariant = Color(0xFFA2B1C8),
@@ -76,63 +76,47 @@ internal fun PocketTheme(
             Modifier.fillMaxSize().background(scheme.background).drawWithCache {
                 val w = size.width
                 val h = size.height
-                val baseColor = if (night) Color(0xFF080B12) else Color(0xFFE9EEF4)
-                val upperSpine = Brush.radialGradient(
+                val baseGrad = Brush.linearGradient(
                     colors = if (night) {
-                        listOf(
-                            Color(0xFF38A8F2).copy(alpha = 0.36f),
-                            Color(0xFF7458F2).copy(alpha = 0.20f),
-                            Color.Transparent
-                        )
+                        listOf(Color(0xFF070B14), Color(0xFF0C1220), Color(0xFF070A13))
                     } else {
-                        listOf(
-                            Color(0xFF0D1421).copy(alpha = 0.62f),
-                            Color(0xFF173854).copy(alpha = 0.38f),
-                            Color.Transparent
-                        )
+                        listOf(Color(0xFFEEF3F9), Color(0xFFE8EFF7), Color(0xFFF1F5FA))
                     },
-                    center = Offset(w * 0.48f, h * 0.26f),
-                    radius = w * 0.62f
+                    start = Offset.Zero,
+                    end = Offset(w, h)
                 )
-                val lowerSpine = Brush.radialGradient(
-                    colors = if (night) {
-                        listOf(
-                            Color(0xFF22D4A0).copy(alpha = 0.28f),
-                            Color(0xFFE86CA0).copy(alpha = 0.16f),
-                            Color.Transparent
-                        )
-                    } else {
-                        listOf(
-                            Color(0xFF0A111C).copy(alpha = 0.66f),
-                            Color(0xFF2284A8).copy(alpha = 0.32f),
-                            Color.Transparent
-                        )
-                    },
-                    center = Offset(w * 0.52f, h * 0.66f),
-                    radius = w * 0.64f
-                )
-                val leftCyanGlow = Brush.radialGradient(
+                val skyBloom = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF44C4EA).copy(alpha = if (night) 0.18f else 0.36f),
+                        (if (night) Color(0xFF2B88EB) else Color(0xFF88D0FA))
+                            .copy(alpha = if (night) 0.24f else 0.36f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.22f, h * 0.44f),
-                    radius = w * 0.52f
+                    center = Offset(w * 0.14f, h * 0.16f),
+                    radius = w * 0.90f
                 )
-                val rightVioletGlow = Brush.radialGradient(
+                val violetBloom = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFFA07EE6).copy(alpha = if (night) 0.18f else 0.26f),
+                        (if (night) Color(0xFF745CE6) else Color(0xFFB7ADF5))
+                            .copy(alpha = if (night) 0.22f else 0.30f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.80f, h * 0.40f),
-                    radius = w * 0.48f
+                    center = Offset(w * 0.88f, h * 0.38f),
+                    radius = w * 0.86f
+                )
+                val mintBloom = Brush.radialGradient(
+                    colors = listOf(
+                        (if (night) Color(0xFF22AE8E) else Color(0xFF84E0CC))
+                            .copy(alpha = if (night) 0.18f else 0.26f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.30f, h * 0.82f),
+                    radius = w * 0.84f
                 )
                 onDrawBehind {
-                    drawRect(baseColor)
-                    drawRect(upperSpine)
-                    drawRect(lowerSpine)
-                    drawRect(leftCyanGlow)
-                    drawRect(rightVioletGlow)
+                    drawRect(baseGrad)
+                    drawRect(skyBloom)
+                    drawRect(violetBloom)
+                    drawRect(mintBloom)
                 }
             }
         ) {
