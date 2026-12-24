@@ -45,6 +45,18 @@ final class PairedDeviceStore: ObservableObject {
         save()
     }
 
+    func moveUp(id: String) {
+        guard let idx = devices.firstIndex(where: { $0.id == id }), idx > 0 else { return }
+        devices.swapAt(idx, idx - 1)
+        save()
+    }
+
+    func moveDown(id: String) {
+        guard let idx = devices.firstIndex(where: { $0.id == id }), idx < devices.count - 1 else { return }
+        devices.swapAt(idx, idx + 1)
+        save()
+    }
+
     func remove(id: String) {
         DashboardStore.shared.remove(id)
         devices.removeAll { $0.id == id }

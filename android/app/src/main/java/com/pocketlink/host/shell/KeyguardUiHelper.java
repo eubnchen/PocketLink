@@ -438,7 +438,19 @@ public final class KeyguardUiHelper {
                 || lower.equals("android")
                 || lower.startsWith("com.miui.keyguard")
                 || lower.startsWith("com.xiaomi.keyguard")
-                || lower.startsWith("com.miui.aod");
+                || lower.startsWith("com.miui.aod")
+                || lower.startsWith("com.oplus.keyguard")
+                || lower.startsWith("com.oplus.aod")
+                || lower.startsWith("com.oplus.securitykeyboard")
+                || lower.startsWith("com.coloros.keyguard")
+                || lower.startsWith("com.coloros.aod")
+                || lower.startsWith("com.coloros.securitykeyboard")
+                || lower.startsWith("com.heytap.pictorial")
+                || lower.startsWith("com.vivo.keyguard")
+                || lower.startsWith("com.iqoo.keyguard")
+                || lower.startsWith("com.huawei.keyguard")
+                || lower.startsWith("com.hihonor.keyguard")
+                || lower.startsWith("com.samsung.android.app.aodservice");
     }
 
     private static boolean matchesSimBlocked(String s) {

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AppSettingsView: View {
     @ObservedObject var settings: AppSettingsStore
+    var deviceStore: PairedDeviceStore? = nil
     var embedded: Bool = false
 
     @Environment(\.dismiss) private var dismiss
@@ -49,6 +50,9 @@ struct AppSettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 appearanceAndLanguageSection
+                if let deviceStore {
+                    PairedDeviceOrderSection(store: deviceStore)
+                }
                 accessSettings
                 section(L("视频与清晰度", "Video & Quality", en: isEn), symbol: "rectangle.inset.filled") {
                     Text(L("默认画面质量", "Default Stream Quality", en: isEn)).font(.headline)
@@ -334,5 +338,84 @@ struct AppSettingsView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct PairedDeviceOrderSection: View {
+    @ObservedObject var store: PairedDeviceStore
+    @Environment(\.appEnglish) private var isEn
+
+    var body: some View {
+        if !store.devices.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(L("主界面设备排序", "Home Device Order", en: isEn), systemImage: "arrow.up.arrow.down")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(L("调整已添加设备在首页的展示顺序，第 1 台默认置顶显示。",
+                           "Reorder paired devices on the Home screen. The first device appears by default.", en: isEn))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    ForEach(Array(store.devices.enumerated()), id: \.element.id) { idx, device in
+                        HStack(spacing: 10) {
+                            Text("\(idx + 1)")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(DashboardInk.green)
+                                .frame(width: 24, height: 24)
+                                .background(DashboardInk.green.opacity(0.16), in: Circle())
+
+                            Text(device.name)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 4)
+
+                            HStack(spacing: 6) {
+                                Button {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+                                        store.moveUp(id: device.id)
+                                    }
+                                } label: {
+                                    Image(systemName: "chevron.up")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(idx > 0 ? Color.primary : Color.secondary.opacity(0.32))
+                                        .frame(width: 30, height: 30)
+                                        .background(.primary.opacity(0.06), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(idx == 0)
+                                .accessibilityLabel(L("上移 \(device.name)", "Move \(device.name) up", en: isEn))
+
+                                Button {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
+                                        store.moveDown(id: device.id)
+                                    }
+                                } label: {
+                                    Image(systemName: "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(idx < store.devices.count - 1 ? Color.primary : Color.secondary.opacity(0.32))
+                                        .frame(width: 30, height: 30)
+                                        .background(.primary.opacity(0.06), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(idx >= store.devices.count - 1)
+                                .accessibilityLabel(L("下移 \(device.name)", "Move \(device.name) down", en: isEn))
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .liquidGlass(radius: 26, elevated: false)
+            }
+        }
     }
 }

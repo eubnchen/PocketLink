@@ -229,6 +229,26 @@ class PairedRemoteStore(context: Context) {
         saveDevices(updated)
     }
 
+    fun moveUp(deviceId: String) {
+        val current = _devices.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == deviceId }
+        if (idx <= 0) return
+        val item = current.removeAt(idx)
+        current.add(idx - 1, item)
+        _devices.value = current
+        saveDevices(current)
+    }
+
+    fun moveDown(deviceId: String) {
+        val current = _devices.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == deviceId }
+        if (idx < 0 || idx >= current.lastIndex) return
+        val item = current.removeAt(idx)
+        current.add(idx + 1, item)
+        _devices.value = current
+        saveDevices(current)
+    }
+
     fun remove(deviceId: String) {
         val updated = _devices.value.filterNot { it.id == deviceId }
         _devices.value = updated

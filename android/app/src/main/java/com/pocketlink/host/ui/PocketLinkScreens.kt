@@ -971,7 +971,7 @@ private fun OnboardingWizardScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
-                                                text = "部分机型如能看到画面却无法触控，请检查开发者选项里的「USB 调试（安全设置）」或「模拟点击」权限。",
+                                                text = "部分机型如能看到画面却无法触控，请检查开发者选项里的「USB 调试（安全设置）」「模拟点击」或 OPPO / 一加 / 真我机型的「禁止权限监控」开关。",
                                                 fontSize = 12.sp,
                                                 color = AccentAmber,
                                                 modifier = Modifier.padding(10.dp)
@@ -1387,6 +1387,7 @@ private fun SettingsPageScreen(
     val controllerQuality by remoteStore.defaultQuality.collectAsStateWithLifecycle()
     val autoBiometric by remoteStore.autoBiometricUnlock.collectAsStateWithLifecycle()
     val autoCopyClip by remoteStore.autoCopyRemoteClipboard.collectAsStateWithLifecycle()
+    val pairedRemotes by remoteStore.devices.collectAsStateWithLifecycle()
     if (!embedded) {
         BackHandler(onBack = onBack)
     }
@@ -1702,6 +1703,77 @@ private fun SettingsPageScreen(
                             Text(tr("收到远端复制的文本时自动写入本机剪贴板", "Automatically copy received text to local clipboard"), fontSize = 12.sp, color = TextSecondary)
                         }
                         Switch(checked = autoCopyClip, onCheckedChange = { remoteStore.setAutoCopyRemoteClipboard(it) })
+                    }
+                    if (pairedRemotes.isNotEmpty()) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(BorderColor.copy(alpha = 0.6f))
+                        )
+                        Text(tr("主界面已添加设备排序", "Home Device Order"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                        Text(
+                            tr("第 1 台设备将默认显示在「远控他机」首页首屏", "The first device appears by default on the Controller home screen."),
+                            fontSize = 11.5.sp,
+                            color = TextSecondary
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pairedRemotes.forEachIndexed { idx, dev ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "${idx + 1}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Text(
+                                        dev.name,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { remoteStore.moveUp(dev.id) },
+                                        enabled = idx > 0,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.KeyboardArrowUp,
+                                            contentDescription = tr("上移", "Move up"),
+                                            tint = if (idx > 0) TextPrimary else TextSecondary.copy(alpha = 0.35f)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { remoteStore.moveDown(dev.id) },
+                                        enabled = idx < pairedRemotes.lastIndex,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.KeyboardArrowDown,
+                                            contentDescription = tr("下移", "Move down"),
+                                            tint = if (idx < pairedRemotes.lastIndex) TextPrimary else TextSecondary.copy(alpha = 0.35f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

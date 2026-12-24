@@ -500,14 +500,13 @@ class AndroidRemoteController(
                 val clientNonce = PairCrypto.randomHex(16)
                 val mac = PairCrypto.computeDcAuthMac(derived.dcAuthKey, hostNonce, clientNonce)
                 expectedServerMac = PairCrypto.computeDcAuthMac(derived.dcAuthKey, clientNonce, hostNonce)
-                val videoOpen = videoChannel?.state() == DataChannel.State.OPEN
-                if (videoOpen) videoReadySent.set(true)
+                // Always arm video AFTER auth_ok confirms dcAuthenticated, avoiding any early SPS/PPS drop.
                 sendControlJson(
                     JSONObject()
                         .put("t", "auth_response")
                         .put("nonce", clientNonce)
                         .put("mac", mac)
-                        .put("videoReady", !videoOpen)
+                        .put("videoReady", true)
                 )
             }
 
@@ -560,6 +559,7 @@ class AndroidRemoteController(
 
             "video_stage" -> {
                 val stage = obj.optString("stage")
+                val backend = obj.optString("backend")
                 val detail = obj.optString("detail")
                 val stageLabel = when (stage) {
                     "preparing" -> "正在准备投屏…"
@@ -567,17 +567,75 @@ class AndroidRemoteController(
                     "shizuku" -> "正在启动远端 Shizuku 投屏…"
                     "encoder" -> "正在等待远端编码首帧…"
                     "sending" -> "正在接收画面…"
-                    "failed" -> "远端画面启动中断（$detail）"
+                    "failed" -> friendlyHostError(detail, "远端画面启动中断")
                     else -> stage
                 }
                 _uiState.update {
                     it.copy(
                         videoStage = stage,
+                        backend = backend.ifEmpty { it.backend },
                         statusText = if (it.firstFrameRendered) it.statusText else stageLabel
                     )
                 }
-                if (stage == "failed" && detail.isNotEmpty()) {
-                    showToast("远端画面异常：$detail")
+                if (stage == "failed") {
+                    _uiState.update {
+                        it.copy(
+                            phase = RemoteConnPhase.ERROR,
+                            errorText = friendlyHostError(detail, "远端画面启动中断")
+                        )
+                    }
+                }
+            }
+
+            "host_error" -> {
+                val detail = obj.optString("detail").ifEmpty { obj.optString("code") }
+                val fallback = obj.optString("message", "被控端暂时无法启动画面")
+                val backend = obj.optString("backend")
+                val stage = obj.optString("stage")
+                val msg = friendlyHostError(detail, fallback)
+                _uiState.update {
+                    it.copy(
+                        phase = RemoteConnPhase.ERROR,
+                        backend = backend.ifEmpty { it.backend },
+                        videoStage = stage.ifEmpty { "failed" },
+                        errorText = msg,
+                        statusText = msg
+                    )
+                }
+            }
+
+            "video_ended" -> {
+                val detail = obj.optString("detail")
+                val backend = obj.optString("backend")
+                val msg = friendlyHostError(detail, "远端画面流已中断，请点击重新连接")
+                _uiState.update {
+                    it.copy(
+                        phase = RemoteConnPhase.ERROR,
+                        backend = backend.ifEmpty { it.backend },
+                        videoStage = "failed",
+                        errorText = msg,
+                        statusText = msg
+                    )
+                }
+            }
+
+            "lock_status" -> {
+                val lockState = obj.optString("lockState", _uiState.value.lockState)
+                val screenOn = obj.optBoolean("screenOn", _uiState.value.screenOn)
+                val physicalOff = if (!screenOn) false else obj.optBoolean("physicalScreenOff", _uiState.value.physicalScreenOff)
+                val autoUnlockReady = obj.optBoolean("autoUnlockReady", _uiState.value.autoUnlockReady)
+                val shouldPrompt = autoBiometricUnlock &&
+                    lockState == "auth_required" &&
+                    autoUnlockReady &&
+                    biometricTriggeredForSession.compareAndSet(false, true)
+                _uiState.update {
+                    it.copy(
+                        lockState = lockState,
+                        screenOn = screenOn,
+                        physicalScreenOff = physicalOff,
+                        autoUnlockReady = autoUnlockReady,
+                        unlockPromptNeeded = it.unlockPromptNeeded || shouldPrompt
+                    )
                 }
             }
 
@@ -822,6 +880,24 @@ class AndroidRemoteController(
             appendLine("远端发送: frames=${s.hostFramesSent}, keyframes=${s.hostKeyframesSent}")
             append("本机接收: chunks=${s.chunksReceived}, assembled=${s.framesAssembled}, idr=${s.keyframesAssembled}, rendered=${decoder.renderedFrames.get()}")
         }
+    }
+
+    private fun friendlyHostError(detail: String, fallback: String): String = when (detail) {
+        "activation_required", "adb_not_connected" ->
+            "被控端无线调试未连接或未完成授权（$detail）。请在被控端点击首页「免弹窗权限」完成无线调试配对并确保无线调试开关已开。"
+        "adb_open_timeout", "socket_timeout" ->
+            "被控端无线调试响应超时（$detail），请重开被控端无线调试后重试。"
+        "permission_denied" ->
+            "被控端系统拒绝投屏或模拟触控权限（permission_denied），请在被控端开发者选项中开启「USB 调试（安全设置）」或「禁止权限监控」。"
+        "jar_probe_failed", "jar_verify_failed" ->
+            "被控端投屏组件校验失败（$detail），请点击重新连接。"
+        "encoder_error", "display_error" ->
+            "被控端视频编码器初始化失败（$detail），可先降低画质后重试。"
+        "first_frame_timeout" ->
+            "被控端已启动投屏但超时未出首帧（first_frame_timeout），可先点亮被控端屏幕后重试。"
+        "scrcpy_exited", "video_eof" ->
+            "被控端投屏进程提前退出（$detail），请点击重新连接或检查无线调试状态。"
+        else -> if (detail.isNotEmpty()) "$fallback（$detail）" else fallback
     }
 
     private fun copyToLocalClipboard(text: String) {

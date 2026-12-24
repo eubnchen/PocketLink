@@ -59,6 +59,8 @@ class AutoUnlockVault(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val lock = Any()
+    @Volatile
+    private var keyConfirmed = false
     private val _status = MutableStateFlow(readStatusLocked())
     val status: StateFlow<AutoUnlockStatus> = _status.asStateFlow()
 
@@ -95,7 +97,7 @@ class AutoUnlockVault(context: Context) {
         }
         val plainBytes = encodeCharsUtf8(pin)
         try {
-            val secretKey = getOrCreateKey()
+            val secretKey = recreateUnlockedSafeKey()
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, secretKey)
             val iv = cipher.iv
@@ -105,6 +107,7 @@ class AutoUnlockVault(context: Context) {
                 .putString(KEY_CIPHERTEXT, Base64.encodeToString(encrypted, Base64.NO_WRAP))
                 .putBoolean(KEY_ENABLED, true)
                 .apply()
+            keyConfirmed = true
             _status.value = readStatusLocked()
             true
         } catch (_: Exception) {
@@ -163,12 +166,24 @@ class AutoUnlockVault(context: Context) {
         val hasBlob = !prefs.getString(KEY_IV, null).isNullOrBlank() &&
             !prefs.getString(KEY_CIPHERTEXT, null).isNullOrBlank()
         if (!hasBlob) return false
-        return runCatching { loadExistingKey() != null }.getOrDefault(false)
+        if (keyConfirmed) return true
+        val exists = runCatching { loadExistingKey() != null }.getOrDefault(false)
+        if (exists) keyConfirmed = true
+        // Avoid falsely reporting unconfigured if an OEM KeyMint momentarily rejects queries while locked.
+        return exists || hasBlob
     }
 
     private fun loadExistingKey(): SecretKey? {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         return ks.getKey(KEY_ALIAS, null) as? SecretKey
+    }
+
+    private fun recreateUnlockedSafeKey(): SecretKey {
+        runCatching {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS)
+        }
+        return getOrCreateKey()
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -182,6 +197,8 @@ class AutoUnlockVault(context: Context) {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setRandomizedEncryptionRequired(true)
+            .setUserAuthenticationRequired(false)
+            .setUnlockedDeviceRequired(false)
             .build()
         generator.init(spec)
         return generator.generateKey()

@@ -51,6 +51,18 @@ internal object LockWindowGuard {
         "lockscreen",
         "miui.keyguard",
         "xiaomi.keyguard",
+        "oplus.keyguard",
+        "coloros.keyguard",
+        "opluskeyguard",
+        "colorkeyguard",
+        "oplus.aod",
+        "coloros.aod",
+        "heytap.pictorial",
+        "securitykeyboard",
+        "vivo.keyguard",
+        "huawei.keyguard",
+        "hihonor.keyguard",
+        "samsung.android.app.aod",
         "systemui"
     )
 

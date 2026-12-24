@@ -200,7 +200,7 @@ struct DeviceListView: View {
                     .foregroundStyle(.primary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.0"))
+                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.1"))
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -232,7 +232,7 @@ struct DeviceListView: View {
             }
             .scrollClipDisabled()
         case .settings:
-            AppSettingsView(settings: settings, embedded: true)
+            AppSettingsView(settings: settings, deviceStore: store, embedded: true)
         }
     }
 

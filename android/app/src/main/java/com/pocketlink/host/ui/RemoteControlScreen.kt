@@ -354,9 +354,12 @@ internal fun RemoteControlScreen(
                             color = Color.White.copy(alpha = 0.78f),
                             textAlign = TextAlign.Center
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = onExit) {
                                 Text(tr("返回", "Back"), color = Color.White)
+                            }
+                            OutlinedButton(onClick = { showDiagnostics = true }) {
+                                Text(tr("诊断", "Diag"), color = Color.White)
                             }
                             Button(onClick = { controller.reconnect() }) {
                                 Text(tr("重新连接", "Retry"))
@@ -371,8 +374,13 @@ internal fun RemoteControlScreen(
                             color = Color.White.copy(alpha = 0.78f),
                             textAlign = TextAlign.Center
                         )
-                        TextButton(onClick = onExit) {
-                            Text(tr("取消返回", "Cancel"), color = Color.White.copy(alpha = 0.75f))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TextButton(onClick = { showDiagnostics = true }) {
+                                Text(tr("查看诊断", "Diagnostics"), color = Color(0xFF38EBA8))
+                            }
+                            TextButton(onClick = onExit) {
+                                Text(tr("取消返回", "Cancel"), color = Color.White.copy(alpha = 0.75f))
+                            }
                         }
                     }
                 }
