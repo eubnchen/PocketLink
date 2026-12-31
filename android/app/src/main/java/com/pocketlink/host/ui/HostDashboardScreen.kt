@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pocketlink.host.activation.HyperOsChecklistState
 import com.pocketlink.host.controller.AppRoleMode
+import com.pocketlink.host.controller.DeviceOrderManager
 import com.pocketlink.host.controller.PairedRemoteDevice
 import com.pocketlink.host.controller.PairedRemoteStore
 import com.pocketlink.host.controller.RemotePresenceState
@@ -204,10 +205,23 @@ internal fun HostDashboardScreen(
     val snapshot by HostDashboard.state.collectAsStateWithLifecycle()
     val recentItems by NotificationRingBuffer.itemsFlow.collectAsStateWithLifecycle()
     val remoteDevices by remoteStore.devices.collectAsStateWithLifecycle()
+    val defaultRemoteId by remoteStore.defaultDeviceId.collectAsStateWithLifecycle()
     val remoteSnapshots by remoteStore.snapshots.collectAsStateWithLifecycle()
     val controllerQuality by remoteStore.defaultQuality.collectAsStateWithLifecycle()
     var activeTab by rememberSaveable { mutableStateOf(HostMainTab.DEVICES) }
-    var selectedRemoteIdx by rememberSaveable { mutableIntStateOf(0) }
+    var selectedRemoteIdx by rememberSaveable { mutableIntStateOf(remoteStore.defaultDeviceIndex()) }
+    var selectedRemoteId by rememberSaveable { mutableStateOf(remoteDevices.getOrNull(selectedRemoteIdx)?.id) }
+
+    LaunchedEffect(remoteDevices.map { it.id }) {
+        val ids = remoteDevices.map { it.id }
+        val nextIdx = DeviceOrderManager.resolveActiveIndexAfterOrderChange(
+            newIds = ids,
+            currentDeviceId = selectedRemoteId,
+            fallbackIndex = selectedRemoteIdx
+        )
+        selectedRemoteIdx = nextIdx
+        selectedRemoteId = ids.getOrNull(nextIdx)
+    }
     var showClock by rememberSaveable { mutableStateOf(false) }
     var showQrSheet by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
@@ -318,11 +332,15 @@ internal fun HostDashboardScreen(
                             if (roleMode == AppRoleMode.CONTROLLER) {
                                 RemoteControllerHomeSection(
                                     devices = remoteDevices,
+                                    defaultDeviceId = defaultRemoteId,
                                     snapshots = remoteSnapshots,
                                     presenceStates = presenceStates,
                                     defaultQuality = controllerQuality,
                                     selectedIndex = selectedRemoteIdx,
-                                    onSelectedIndexChange = { selectedRemoteIdx = it },
+                                    onSelectedIndexChange = { idx ->
+                                        selectedRemoteIdx = idx
+                                        selectedRemoteId = remoteDevices.getOrNull(idx)?.id
+                                    },
                                     isEn = isEn,
                                     now = now,
                                     onConnect = onConnectRemote,
@@ -330,7 +348,16 @@ internal fun HostDashboardScreen(
                                     onPasteAdd = onPasteAddRemote,
                                     onOpenAlertsTab = { activeTab = HostMainTab.NOTIFICATIONS },
                                     onRenameDevice = { id, newName -> remoteStore.rename(id, newName) },
-                                    onRemoveDevice = { id -> remoteStore.remove(id) }
+                                    onRemoveDevice = { id -> remoteStore.remove(id) },
+                                    onMoveDeviceDelta = { id, delta ->
+                                        selectedRemoteId = id
+                                        remoteStore.moveByDelta(id, delta)
+                                    },
+                                    onMoveDeviceToCenter = { id ->
+                                        selectedRemoteId = id
+                                        remoteStore.moveToCenter(id)
+                                    },
+                                    onToggleDefaultDevice = { id -> remoteStore.toggleDefaultDevice(id) }
                                 )
                             } else if (hostUnconfigured) {
                                 OpticalSurface(
@@ -493,7 +520,10 @@ internal fun HostDashboardScreen(
                         snapshots = remoteSnapshots,
                         presenceStates = presenceStates,
                         selectedIndex = selectedRemoteIdx,
-                        onSelectedIndexChange = { selectedRemoteIdx = it },
+                        onSelectedIndexChange = { idx ->
+                            selectedRemoteIdx = idx
+                            selectedRemoteId = remoteDevices.getOrNull(idx)?.id
+                        },
                         isEn = isEn,
                         onClearCached = { id -> remoteStore.clearRemoteNotifications(id) }
                     )

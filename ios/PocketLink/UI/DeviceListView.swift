@@ -20,12 +20,15 @@ struct DeviceListView: View {
 
     @State private var activeTab: MainTab = .devices
     @State private var activeIndex: Int = 0
+    @State private var activeDeviceId: String?
+    @State private var didApplyInitialDevice = false
     @State private var dragOffset: CGFloat = 0
     @State private var horizontalDragging = false
     @State private var periodIndex: Int = 0
     @State private var selectedDayByDevice: [String: Int] = [:]
 
     @State private var showScanner = false
+    @State private var showOrderSheet = false
     @State private var showClockDetail = false
     @State private var renamingDevice: PairedDevice?
     @State private var renameDraft = ""
@@ -76,13 +79,35 @@ struct DeviceListView: View {
                 .padding(.bottom, 10)
         }
         .onAppear {
+            if !didApplyInitialDevice {
+                didApplyInitialDevice = true
+                activeIndex = store.defaultDeviceIndex
+                activeDeviceId = currentDevice?.id
+            }
             syncPresence()
         }
         .onChange(of: scenePhase) { _, _ in
             syncPresence()
         }
-        .onChange(of: store.devices.map(\.id)) { _, _ in
-            clampActiveIndex()
+        .onChange(of: activeIndex) { _, newIndex in
+            if store.devices.indices.contains(newIndex) {
+                activeDeviceId = store.devices[newIndex].id
+            } else {
+                activeDeviceId = nil
+            }
+        }
+        .onChange(of: store.devices.map(\.id)) { _, newIds in
+            let nextIndex = DeviceOrdering.resolveActiveIndexAfterOrderChange(
+                newIds: newIds,
+                currentDeviceId: activeDeviceId,
+                fallbackIndex: activeIndex
+            )
+            if nextIndex != activeIndex {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+                    activeIndex = nextIndex
+                }
+            }
+            activeDeviceId = newIds.indices.contains(nextIndex) ? newIds[nextIndex] : nil
             syncPresence()
         }
         .onChange(of: launch?.id) { _, newId in
@@ -97,11 +122,28 @@ struct DeviceListView: View {
                 store.upsert(paired)
                 if let idx = store.devices.firstIndex(where: { $0.id == paired.id }) {
                     activeIndex = idx
+                    activeDeviceId = paired.id
                 }
                 activeTab = .devices
             }
             .preferredColorScheme(settings.themeMode.colorScheme)
             .environment(\.appEnglish, settings.isEnglish)
+        }
+        .sheet(isPresented: $showOrderSheet) {
+            DeviceOrderSheet(
+                store: store,
+                presence: presence,
+                activeDeviceId: currentDevice?.id,
+                haptics: settings.hapticFeedbackEnabled
+            ) { targetId in
+                if let idx = store.devices.firstIndex(where: { $0.id == targetId }) {
+                    snapTo(idx)
+                }
+            }
+            .preferredColorScheme(settings.themeMode.colorScheme)
+            .environment(\.appEnglish, settings.isEnglish)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showClockDetail) {
             ClockDetailSheet(snapshot: currentDevice.flatMap { dashboard.snapshot(for: $0.id) })
@@ -200,7 +242,7 @@ struct DeviceListView: View {
                     .foregroundStyle(.primary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.1"))
+                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.2"))
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -303,6 +345,7 @@ struct DeviceListView: View {
                             qualityLabel: settings.defaultQuality.compactLabel,
                             needsReview: settings.needsProtectionReview,
                             theme: OpticalHeroTheme.forDevice(index: idx),
+                            isDefaultHome: count > 1 && store.isDefaultHome(id: device.id),
                             selectedDay: selectedDayBinding(for: device.id),
                             periodIndex: $periodIndex,
                             onConnect: {
@@ -365,25 +408,52 @@ struct DeviceListView: View {
             .frame(height: 286)
 
             if count > 1 {
-                HStack(spacing: 6) {
-                    ForEach(0..<count, id: \.self) { idx in
-                        let isSelected = idx == clampedIndex
+                ZStack {
+                    HStack(spacing: 6) {
+                        ForEach(0..<count, id: \.self) { idx in
+                            let isSelected = idx == clampedIndex
+                            Button {
+                                snapTo(idx)
+                            } label: {
+                                Capsule()
+                                    .fill(
+                                        isSelected
+                                            ? (colorScheme == .dark ? Color.white : Color(red: 0.10, green: 0.14, blue: 0.22))
+                                            : (colorScheme == .dark ? Color.white.opacity(0.28) : Color(red: 0.28, green: 0.34, blue: 0.44).opacity(0.36))
+                                    )
+                                    .frame(width: isSelected ? 22 : 7, height: 6)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L("切换到第 \(idx + 1) 台设备", "Switch to device \(idx + 1)", en: isEn))
+                        }
+                    }
+                    .animation(.spring(response: 0.32, dampingFraction: 0.80), value: clampedIndex)
+
+                    HStack {
+                        Spacer(minLength: 0)
                         Button {
-                            snapTo(idx)
+                            if settings.hapticFeedbackEnabled {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                            showOrderSheet = true
                         } label: {
-                            Capsule()
-                                .fill(
-                                    isSelected
-                                        ? (colorScheme == .dark ? Color.white : Color(red: 0.10, green: 0.14, blue: 0.22))
-                                        : (colorScheme == .dark ? Color.white.opacity(0.28) : Color(red: 0.28, green: 0.34, blue: 0.44).opacity(0.36))
-                                )
-                                .frame(width: isSelected ? 22 : 7, height: 6)
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.left.arrow.right")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text(L("排序", "Order", en: isEn))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 11)
+                            .frame(height: 28)
+                            .liquidGlassCapsule()
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(L("切换到第 \(idx + 1) 台设备", "Switch to device \(idx + 1)", en: isEn))
+                        .accessibilityLabel(L("调整主界面设备排序", "Reorder home screen devices", en: isEn))
                     }
                 }
-                .animation(.spring(response: 0.32, dampingFraction: 0.80), value: clampedIndex)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: 580)
             }
         }
     }
@@ -492,6 +562,51 @@ struct DeviceListView: View {
         } label: {
             Label(L("重新扫码更新密钥", "Rescan QR to Update Key", en: isEn), systemImage: "qrcode.viewfinder")
         }
+        if store.devices.count > 1,
+           let idx = store.devices.firstIndex(where: { $0.id == device.id }) {
+            let count = store.devices.count
+            let isDefault = store.isDefaultHome(id: device.id)
+            Divider()
+            if idx > 0 {
+                Button {
+                    moveDevice(device.id, delta: -1)
+                } label: {
+                    Label(L("向左移一位", "Move Left", en: isEn), systemImage: "arrow.left")
+                }
+            }
+            if idx < count - 1 {
+                Button {
+                    moveDevice(device.id, delta: 1)
+                } label: {
+                    Label(L("向右移一位", "Move Right", en: isEn), systemImage: "arrow.right")
+                }
+            }
+            if count >= 3 && idx != DeviceOrdering.centerIndex(count: count) {
+                Button {
+                    moveDeviceToCenter(device.id)
+                } label: {
+                    Label(L("移到正中位置", "Move to Center", en: isEn), systemImage: "arrow.left.and.right.circle")
+                }
+            }
+            Button {
+                if settings.hapticFeedbackEnabled {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+                store.toggleDefaultDevice(id: device.id)
+            } label: {
+                Label(
+                    isDefault
+                        ? L("取消默认首屏", "Clear Default Home", en: isEn)
+                        : L("设为默认首屏", "Set as Default Home", en: isEn),
+                    systemImage: isDefault ? "star.slash" : "star.fill"
+                )
+            }
+            Button {
+                showOrderSheet = true
+            } label: {
+                Label(L("调整设备排序…", "Reorder Devices…", en: isEn), systemImage: "arrow.up.arrow.down")
+            }
+        }
         Divider()
         Button(role: .destructive) {
             removingDevice = device
@@ -596,15 +711,40 @@ struct DeviceListView: View {
         }
         withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
             activeIndex = safe
+            activeDeviceId = store.devices[safe].id
             dragOffset = 0
+        }
+    }
+
+    private func moveDevice(_ id: String, delta: Int) {
+        if settings.hapticFeedbackEnabled {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        activeDeviceId = id
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+            store.move(id: id, delta: delta)
+        }
+    }
+
+    private func moveDeviceToCenter(_ id: String) {
+        if settings.hapticFeedbackEnabled {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        activeDeviceId = id
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.84)) {
+            store.moveToCenter(id: id)
         }
     }
 
     private func clampActiveIndex() {
         if store.devices.isEmpty {
             activeIndex = 0
+            activeDeviceId = nil
         } else if activeIndex >= store.devices.count {
             activeIndex = store.devices.count - 1
+            activeDeviceId = store.devices[activeIndex].id
+        } else {
+            activeDeviceId = store.devices[activeIndex].id
         }
     }
 

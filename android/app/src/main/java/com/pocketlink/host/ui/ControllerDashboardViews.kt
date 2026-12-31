@@ -29,16 +29,23 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.NorthEast
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -68,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pocketlink.host.controller.DeviceOrderManager
 import com.pocketlink.host.controller.PairedRemoteDevice
 import com.pocketlink.host.controller.RemoteDashboardSnapshot
 import com.pocketlink.host.controller.RemotePresenceState
@@ -88,6 +96,7 @@ private val ctrlStampFmt = DateTimeFormatter.ofPattern("MM/dd HH:mm")
 @Composable
 internal fun RemoteControllerHomeSection(
     devices: List<PairedRemoteDevice>,
+    defaultDeviceId: String?,
     snapshots: Map<String, RemoteDashboardSnapshot>,
     presenceStates: Map<String, RemotePresenceState>,
     defaultQuality: RemoteVideoPreset,
@@ -100,15 +109,20 @@ internal fun RemoteControllerHomeSection(
     onPasteAdd: () -> Unit,
     onOpenAlertsTab: () -> Unit,
     onRenameDevice: (String, String) -> Unit,
-    onRemoveDevice: (String) -> Unit
+    onRemoveDevice: (String) -> Unit,
+    onMoveDeviceDelta: (String, Int) -> Unit,
+    onMoveDeviceToCenter: (String) -> Unit,
+    onToggleDefaultDevice: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val night = LocalIsDarkTheme.current
     var periodIndex by rememberSaveable { mutableIntStateOf(0) }
     var selectedDay by rememberSaveable { mutableIntStateOf((ZonedDateTime.now().dayOfWeek.value - 1).coerceIn(0, 6)) }
     var renamingDevice by remember { mutableStateOf<PairedRemoteDevice?>(null) }
     var renameDraft by remember { mutableStateOf("") }
     var removingDevice by remember { mutableStateOf<PairedRemoteDevice?>(null) }
     var clockDevice by remember { mutableStateOf<PairedRemoteDevice?>(null) }
+    var showOrderSheet by remember { mutableStateOf(false) }
 
     if (devices.isEmpty()) {
         OpticalSurface(
@@ -175,9 +189,9 @@ internal fun RemoteControllerHomeSection(
     val safeInitial = selectedIndex.coerceIn(0, (devices.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(initialPage = safeInitial) { devices.size }
 
-    LaunchedEffect(pagerState.currentPage) {
-        if (pagerState.currentPage != selectedIndex) {
-            onSelectedIndexChange(pagerState.currentPage)
+    LaunchedEffect(pagerState.settledPage) {
+        if (pagerState.settledPage != selectedIndex) {
+            onSelectedIndexChange(pagerState.settledPage)
         }
     }
     LaunchedEffect(selectedIndex, devices.size) {
@@ -207,6 +221,9 @@ internal fun RemoteControllerHomeSection(
                 snapshot = snap,
                 presence = presence,
                 heroTheme = HostHeroTheme.forIndex(page),
+                isDefaultHome = devices.size > 1 && dev.id == defaultDeviceId,
+                deviceIndex = page,
+                deviceCount = devices.size,
                 qualityLabel = defaultQuality.compactLabel,
                 now = now,
                 selectedDay = selectedDay,
@@ -220,31 +237,66 @@ internal fun RemoteControllerHomeSection(
                     renameDraft = dev.name
                 },
                 onOpenClock = { clockDevice = dev },
+                onMoveLeft = { onMoveDeviceDelta(dev.id, -1) },
+                onMoveRight = { onMoveDeviceDelta(dev.id, 1) },
+                onMoveCenter = { onMoveDeviceToCenter(dev.id) },
+                onToggleDefault = { onToggleDefaultDevice(dev.id) },
+                onOpenOrderSheet = { showOrderSheet = true },
                 onRemove = { removingDevice = dev }
             )
         }
 
         if (devices.size > 1) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier.fillMaxWidth().height(28.dp),
+                contentAlignment = Alignment.Center
             ) {
-                devices.indices.forEach { idx ->
-                    val active = idx == pagerState.currentPage
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 3.dp)
-                            .height(6.dp)
-                            .width(if (active) 22.dp else 7.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (active) MaterialTheme.colorScheme.onBackground
-                                else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.25f)
-                            )
-                            .clickable {
-                                scope.launch { pagerState.animateScrollToPage(idx) }
-                            }
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    devices.indices.forEach { idx ->
+                        val active = idx == pagerState.currentPage
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 3.dp)
+                                .height(6.dp)
+                                .width(if (active) 22.dp else 7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) MaterialTheme.colorScheme.onBackground
+                                    else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.25f)
+                                )
+                                .clickable {
+                                    scope.launch { pagerState.animateScrollToPage(idx) }
+                                }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .height(26.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = if (night) 0.72f else 0.86f))
+                        .border(0.9.dp, Color.White.copy(alpha = if (night) 0.24f else 0.92f), CircleShape)
+                        .clickable(role = Role.Button) { showOrderSheet = true }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Default.SwapHoriz,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = tr("排序", "Order"),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -324,6 +376,23 @@ internal fun RemoteControllerHomeSection(
             onDismiss = { clockDevice = null }
         )
     }
+
+    if (showOrderSheet && devices.size > 1) {
+        RemoteDeviceOrderSheet(
+            devices = devices,
+            defaultDeviceId = defaultDeviceId,
+            activeDeviceId = currentDevice.id,
+            presenceStates = presenceStates,
+            isEn = isEn,
+            onSelectDevice = { idx ->
+                scope.launch { pagerState.animateScrollToPage(idx) }
+            },
+            onMoveDelta = onMoveDeviceDelta,
+            onMoveCenter = onMoveDeviceToCenter,
+            onToggleDefault = onToggleDefaultDevice,
+            onDismiss = { showOrderSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -332,6 +401,9 @@ private fun RemoteDeviceHeroCard(
     snapshot: RemoteDashboardSnapshot?,
     presence: RemotePresenceState,
     heroTheme: HostHeroTheme,
+    isDefaultHome: Boolean,
+    deviceIndex: Int,
+    deviceCount: Int,
     qualityLabel: String,
     now: ZonedDateTime,
     selectedDay: Int,
@@ -342,6 +414,11 @@ private fun RemoteDeviceHeroCard(
     onConnect: () -> Unit,
     onRename: () -> Unit,
     onOpenClock: () -> Unit,
+    onMoveLeft: () -> Unit,
+    onMoveRight: () -> Unit,
+    onMoveCenter: () -> Unit,
+    onToggleDefault: () -> Unit,
+    onOpenOrderSheet: () -> Unit,
     onRemove: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -383,14 +460,28 @@ private fun RemoteDeviceHeroCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = device.name,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = Color.White.copy(alpha = 0.95f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = device.name,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color.White.copy(alpha = 0.95f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isDefaultHome) {
+                        Icon(
+                            Icons.Default.Star,
+                            contentDescription = tr("默认首屏设备", "Default home device"),
+                            tint = Color(0xFFFFD65C),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -435,6 +526,41 @@ private fun RemoteDeviceHeroCard(
                             text = { Text(tr("锁屏时钟详情", "Lock Clock")) },
                             onClick = { menuExpanded = false; onOpenClock() }
                         )
+                        if (deviceCount > 1) {
+                            HorizontalDivider()
+                            if (deviceIndex > 0) {
+                                DropdownMenuItem(
+                                    text = { Text(tr("向左移一位", "Move Left")) },
+                                    onClick = { menuExpanded = false; onMoveLeft() }
+                                )
+                            }
+                            if (deviceIndex < deviceCount - 1) {
+                                DropdownMenuItem(
+                                    text = { Text(tr("向右移一位", "Move Right")) },
+                                    onClick = { menuExpanded = false; onMoveRight() }
+                                )
+                            }
+                            if (deviceCount >= 3 && deviceIndex != DeviceOrderManager.centerIndex(deviceCount)) {
+                                DropdownMenuItem(
+                                    text = { Text(tr("移到正中位置", "Move to Center")) },
+                                    onClick = { menuExpanded = false; onMoveCenter() }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isDefaultHome) tr("取消默认首屏", "Clear Default Home")
+                                        else tr("设为默认首屏", "Set as Default Home")
+                                    )
+                                },
+                                onClick = { menuExpanded = false; onToggleDefault() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(tr("调整设备排序…", "Reorder Devices…")) },
+                                onClick = { menuExpanded = false; onOpenOrderSheet() }
+                            )
+                        }
+                        HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text(tr("删除配对", "Remove Pairing"), color = Color(0xFFE5394D)) },
                             onClick = { menuExpanded = false; onRemove() }
@@ -871,6 +997,227 @@ internal fun RemoteNotificationsTabScreen(
                                 },
                                 fontSize = 13.sp,
                                 color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RemoteDeviceOrderSheet(
+    devices: List<PairedRemoteDevice>,
+    defaultDeviceId: String?,
+    activeDeviceId: String,
+    presenceStates: Map<String, RemotePresenceState>,
+    isEn: Boolean,
+    onSelectDevice: (Int) -> Unit,
+    onMoveDelta: (String, Int) -> Unit,
+    onMoveCenter: (String) -> Unit,
+    onToggleDefault: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val night = LocalIsDarkTheme.current
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(tr("调整设备排序", "Reorder Devices"), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                TextButton(onClick = onDismiss) {
+                    Text(tr("完成", "Done"), fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // Horizontal order preview matching the Home carousel left-to-right
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                devices.forEachIndexed { idx, dev ->
+                    val selected = dev.id == activeDeviceId
+                    val isDefault = dev.id == defaultDeviceId
+                    val posLabel = DeviceOrderManager.positionLabel(idx, devices.size, isEn)
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) Color(0xE61A2538)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (night) 0.72f else 0.90f)
+                            )
+                            .border(
+                                0.9.dp,
+                                Color.White.copy(alpha = if (selected) 0.42f else 0.55f),
+                                CircleShape
+                            )
+                            .clickable { onSelectDevice(idx) }
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (isDefault) {
+                            Icon(
+                                Icons.Default.Star,
+                                contentDescription = null,
+                                tint = Color(0xFFFFCA28),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        if (posLabel != null) {
+                            Text(
+                                posLabel,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color.White.copy(alpha = 0.80f) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            dev.name,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Text(
+                tr(
+                    "从上到下即主界面从左到右的滑动顺序；点亮 ★ 可将该设备设为每次打开时的默认首屏。",
+                    "Top-to-bottom matches the left-to-right Home carousel. Tap ★ to open directly on that device."
+                ),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 18.sp
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                devices.forEachIndexed { idx, dev ->
+                    val isDefault = dev.id == defaultDeviceId
+                    val isCenter = devices.size >= 3 && devices.size % 2 == 1 && idx == DeviceOrderManager.centerIndex(devices.size)
+                    val posLabel = DeviceOrderManager.positionLabel(idx, devices.size, isEn)
+                    val online = presenceStates[dev.id] == RemotePresenceState.ONLINE
+                    val badgeColor = if (isCenter) Color(0xFF1BB7E5) else Color(0xFF28E098)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.56f))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(badgeColor.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "${idx + 1}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeColor
+                            )
+                        }
+
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(6.5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (online) Color(0xFF28E098) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
+                                )
+                                Text(
+                                    dev.name,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (posLabel != null) {
+                                Text(
+                                    posLabel,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isCenter) badgeColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (devices.size >= 3 && !isCenter) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                    .clickable(role = Role.Button) { onMoveCenter(dev.id) }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    tr("置中", "Center"),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { onToggleDefault(dev.id) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                if (isDefault) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = if (isDefault) tr("取消默认首屏", "Clear default") else tr("设为默认首屏", "Set as default"),
+                                tint = if (isDefault) Color(0xFFF5B400) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { onMoveDelta(dev.id, -1) },
+                            enabled = idx > 0,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowUp,
+                                contentDescription = tr("向左移一位", "Move left"),
+                                tint = if (idx > 0) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { onMoveDelta(dev.id, 1) },
+                            enabled = idx < devices.lastIndex,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = tr("向右移一位", "Move right"),
+                                tint = if (idx < devices.lastIndex) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
                             )
                         }
                     }

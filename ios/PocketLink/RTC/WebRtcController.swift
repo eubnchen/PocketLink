@@ -543,7 +543,7 @@ final class WebRtcController: NSObject, ObservableObject {
         if dcAuthenticated {
             snapshot.autoUnlockHostReady = autoUnlock.hostReady
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.1"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.2"
         return snapshot.formattedSummary(appVersion: version)
     }
 

@@ -57,6 +57,7 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
     let qualityLabel: String
     let needsReview: Bool
     var theme: OpticalHeroTheme = .ocean
+    var isDefaultHome: Bool = false
     @Binding var selectedDay: Int
     @Binding var periodIndex: Int
     let onConnect: () -> Void
@@ -107,12 +108,20 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
             // Top Row: Airy Regular Title + Live Presence + Hairline Menu & ↗ Orb
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(device.name)
-                        .font(.system(size: 19, weight: .regular))
-                        .tracking(-0.2)
-                        .foregroundStyle(.white.opacity(0.95))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                    HStack(spacing: 6) {
+                        Text(device.name)
+                            .font(.system(size: 19, weight: .regular))
+                            .tracking(-0.2)
+                            .foregroundStyle(.white.opacity(0.95))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        if isDefaultHome {
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.36))
+                                .accessibilityLabel(L("默认首屏设备", "Default home device", en: isEn))
+                        }
+                    }
 
                     HStack(spacing: 7) {
                         PresenceStatusBadge(state: presence)

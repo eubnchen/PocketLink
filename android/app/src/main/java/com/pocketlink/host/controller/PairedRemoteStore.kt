@@ -166,6 +166,14 @@ class PairedRemoteStore(context: Context) {
     private val _devices = MutableStateFlow(loadDevices())
     val devices: StateFlow<List<PairedRemoteDevice>> = _devices.asStateFlow()
 
+    private val _defaultDeviceId = MutableStateFlow(
+        DeviceOrderManager.sanitizeDefaultDeviceId(
+            ids = _devices.value.map { it.id },
+            defaultDeviceId = prefs.getString("default_device_id", null)
+        )
+    )
+    val defaultDeviceId: StateFlow<String?> = _defaultDeviceId.asStateFlow()
+
     private val _snapshots = MutableStateFlow(loadSnapshots())
     val snapshots: StateFlow<Map<String, RemoteDashboardSnapshot>> = _snapshots.asStateFlow()
 
@@ -229,30 +237,79 @@ class PairedRemoteStore(context: Context) {
         saveDevices(updated)
     }
 
+    fun defaultDeviceIndex(): Int =
+        DeviceOrderManager.resolveInitialIndex(
+            ids = _devices.value.map { it.id },
+            defaultDeviceId = _defaultDeviceId.value
+        )
+
+    fun setDefaultDevice(deviceId: String?) {
+        val clean = DeviceOrderManager.sanitizeDefaultDeviceId(
+            ids = _devices.value.map { it.id },
+            defaultDeviceId = deviceId
+        )
+        _defaultDeviceId.value = clean
+        if (clean == null) {
+            prefs.edit().remove("default_device_id").apply()
+        } else {
+            prefs.edit().putString("default_device_id", clean).apply()
+        }
+    }
+
+    fun toggleDefaultDevice(deviceId: String) {
+        if (_defaultDeviceId.value == deviceId) {
+            setDefaultDevice(null)
+        } else {
+            setDefaultDevice(deviceId)
+        }
+    }
+
     fun moveUp(deviceId: String) {
-        val current = _devices.value.toMutableList()
-        val idx = current.indexOfFirst { it.id == deviceId }
-        if (idx <= 0) return
-        val item = current.removeAt(idx)
-        current.add(idx - 1, item)
-        _devices.value = current
-        saveDevices(current)
+        moveByDelta(deviceId, -1)
     }
 
     fun moveDown(deviceId: String) {
-        val current = _devices.value.toMutableList()
-        val idx = current.indexOfFirst { it.id == deviceId }
-        if (idx < 0 || idx >= current.lastIndex) return
-        val item = current.removeAt(idx)
-        current.add(idx + 1, item)
-        _devices.value = current
-        saveDevices(current)
+        moveByDelta(deviceId, 1)
+    }
+
+    fun moveByDelta(deviceId: String, delta: Int) {
+        val current = _devices.value
+        val nextIds = DeviceOrderManager.moveByDelta(current.map { it.id }, deviceId, delta)
+        applyOrder(nextIds)
+    }
+
+    fun moveToCenter(deviceId: String) {
+        val current = _devices.value
+        val nextIds = DeviceOrderManager.moveToCenter(current.map { it.id }, deviceId)
+        applyOrder(nextIds)
+    }
+
+    private fun applyOrder(orderedIds: List<String>) {
+        val current = _devices.value
+        if (orderedIds == current.map { it.id }) return
+        val byId = current.associateBy { it.id }
+        val next = orderedIds.mapNotNull { byId[it] }
+        if (next.size != current.size) return
+        _devices.value = next
+        saveDevices(next)
     }
 
     fun remove(deviceId: String) {
         val updated = _devices.value.filterNot { it.id == deviceId }
         _devices.value = updated
         saveDevices(updated)
+        val cleanDefault = DeviceOrderManager.sanitizeDefaultDeviceId(
+            ids = updated.map { it.id },
+            defaultDeviceId = _defaultDeviceId.value
+        )
+        if (cleanDefault != _defaultDeviceId.value) {
+            _defaultDeviceId.value = cleanDefault
+            if (cleanDefault == null) {
+                prefs.edit().remove("default_device_id").apply()
+            } else {
+                prefs.edit().putString("default_device_id", cleanDefault).apply()
+            }
+        }
         val snapMap = _snapshots.value.toMutableMap()
         snapMap.remove(deviceId)
         _snapshots.value = snapMap

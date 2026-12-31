@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,6 +94,7 @@ import com.pocketlink.host.BuildConfig
 import com.pocketlink.host.activation.ActivationManager
 import com.pocketlink.host.activation.HyperOsChecklistState
 import com.pocketlink.host.controller.AppRoleMode
+import com.pocketlink.host.controller.DeviceOrderManager
 import com.pocketlink.host.controller.PairedRemoteDevice
 import com.pocketlink.host.controller.PairedRemoteStore
 import com.pocketlink.host.controller.PairingParseResult
@@ -1388,6 +1391,7 @@ private fun SettingsPageScreen(
     val autoBiometric by remoteStore.autoBiometricUnlock.collectAsStateWithLifecycle()
     val autoCopyClip by remoteStore.autoCopyRemoteClipboard.collectAsStateWithLifecycle()
     val pairedRemotes by remoteStore.devices.collectAsStateWithLifecycle()
+    val defaultRemoteId by remoteStore.defaultDeviceId.collectAsStateWithLifecycle()
     if (!embedded) {
         BackHandler(onBack = onBack)
     }
@@ -1713,12 +1717,18 @@ private fun SettingsPageScreen(
                         )
                         Text(tr("主界面已添加设备排序", "Home Device Order"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
                         Text(
-                            tr("第 1 台设备将默认显示在「远控他机」首页首屏", "The first device appears by default on the Controller home screen."),
+                            tr(
+                                "从上到下即主界面从左到右的顺序；点亮 ★ 可指定任意位置（如正中）为打开时的默认首屏。",
+                                "Top-to-bottom matches left-to-right on Home. Tap ★ to open directly on any slot (e.g. the center card)."
+                            ),
                             fontSize = 11.5.sp,
                             color = TextSecondary
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             pairedRemotes.forEachIndexed { idx, dev ->
+                                val isDefault = dev.id == defaultRemoteId
+                                val isCenter = pairedRemotes.size >= 3 && pairedRemotes.size % 2 == 1 && idx == DeviceOrderManager.centerIndex(pairedRemotes.size)
+                                val posLabel = DeviceOrderManager.positionLabel(idx, pairedRemotes.size, isEn)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1742,13 +1752,33 @@ private fun SettingsPageScreen(
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                    Text(
-                                        dev.name,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextPrimary,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            dev.name,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = TextPrimary
+                                        )
+                                        if (posLabel != null) {
+                                            Text(
+                                                posLabel,
+                                                fontSize = 10.5.sp,
+                                                color = if (isCenter) MaterialTheme.colorScheme.primary else TextSecondary
+                                            )
+                                        }
+                                    }
+                                    if (pairedRemotes.size > 1) {
+                                        IconButton(
+                                            onClick = { remoteStore.toggleDefaultDevice(dev.id) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                if (isDefault) Icons.Default.Star else Icons.Default.StarBorder,
+                                                contentDescription = if (isDefault) tr("取消默认首屏", "Clear default") else tr("设为默认首屏", "Pin as default"),
+                                                tint = if (isDefault) Color(0xFFF5B400) else TextSecondary
+                                            )
+                                        }
+                                    }
                                     IconButton(
                                         onClick = { remoteStore.moveUp(dev.id) },
                                         enabled = idx > 0,

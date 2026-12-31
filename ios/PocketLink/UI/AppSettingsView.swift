@@ -1,3 +1,4 @@
+import PocketLinkCore
 import SwiftUI
 
 struct AppSettingsView: View {
@@ -354,28 +355,63 @@ private struct PairedDeviceOrderSection: View {
                     .padding(.horizontal, 6)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(L("调整已添加设备在首页的展示顺序，第 1 台默认置顶显示。",
-                           "Reorder paired devices on the Home screen. The first device appears by default.", en: isEn))
+                    Text(L("调整已添加设备在首页从左到右的展示顺序；点亮 ★ 可指定任意位置（如正中）的设备为打开时的默认首屏。",
+                           "Reorder paired devices left-to-right on the Home screen. Tap ★ to open directly on any slot (such as the center phone).", en: isEn))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     ForEach(Array(store.devices.enumerated()), id: \.element.id) { idx, device in
-                        HStack(spacing: 10) {
+                        let count = store.devices.count
+                        let isDefault = store.isDefaultHome(id: device.id)
+                        let posLabel = DeviceOrdering.positionLabel(index: idx, count: count, en: isEn)
+                        let isCenter = count >= 3 && count % 2 == 1 && idx == DeviceOrdering.centerIndex(count: count)
+
+                        HStack(spacing: 8) {
                             Text("\(idx + 1)")
                                 .font(.caption.weight(.bold).monospacedDigit())
-                                .foregroundStyle(DashboardInk.green)
+                                .foregroundStyle(isCenter ? DashboardInk.cyan : DashboardInk.green)
                                 .frame(width: 24, height: 24)
-                                .background(DashboardInk.green.opacity(0.16), in: Circle())
+                                .background((isCenter ? DashboardInk.cyan : DashboardInk.green).opacity(0.16), in: Circle())
 
-                            Text(device.name)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(device.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if let posLabel {
+                                    Text(posLabel)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(isCenter ? DashboardInk.cyan : .secondary)
+                                }
+                            }
 
                             Spacer(minLength: 4)
 
-                            HStack(spacing: 6) {
+                            HStack(spacing: 5) {
+                                if count > 1 {
+                                    Button {
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.80)) {
+                                            store.toggleDefaultDevice(id: device.id)
+                                        }
+                                    } label: {
+                                        Image(systemName: isDefault ? "star.fill" : "star")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(isDefault ? Color(red: 0.96, green: 0.72, blue: 0.12) : .secondary)
+                                            .frame(width: 30, height: 30)
+                                            .background(
+                                                (isDefault ? Color(red: 1.0, green: 0.78, blue: 0.18).opacity(0.18) : Color.primary.opacity(0.06)),
+                                                in: Circle()
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(
+                                        isDefault
+                                            ? L("取消 \(device.name) 默认首屏", "Unpin \(device.name)", en: isEn)
+                                            : L("将 \(device.name) 设为默认首屏", "Pin \(device.name) as default", en: isEn)
+                                    )
+                                }
+
                                 Button {
                                     withAnimation(.spring(response: 0.28, dampingFraction: 0.80)) {
                                         store.moveUp(id: device.id)
