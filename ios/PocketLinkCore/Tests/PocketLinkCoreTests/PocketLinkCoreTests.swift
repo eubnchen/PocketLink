@@ -152,3 +152,12 @@ func binaryTouchAndScrollEncoding() {
     #expect(scroll.count == 14)
     #expect(scroll[0] == 0x02)
 }
+
+@Test
+func sleepKeycodeMatchesAndroidAndEncodesJson() throws {
+    #expect(AndroidKeycode.sleep.rawValue == 223)
+    #expect(AndroidKeycode.wakeup.rawValue == 224)
+    let raw = try #require(ControlFrameEncoder.encodeJson(["t": "sleep"]))
+    let decoded = try #require(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+    #expect(decoded["t"] as? String == "sleep")
+}

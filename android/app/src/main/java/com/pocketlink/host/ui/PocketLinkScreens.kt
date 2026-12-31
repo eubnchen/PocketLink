@@ -1133,10 +1133,18 @@ private fun OnboardingWizardScreen(
 
                         WizardActionCard(
                             done = false,
-                            title = "2. 开启后台自启动（可选 · 视机型）",
-                            subtitle = "前往系统自启动或应用管理，允许 PocketLink 后台运行与自启动",
+                            title = "2. 开启应用自启动（强烈建议）",
+                            subtitle = activationManager.brandAutoStartHint(isEn = false),
                             buttonText = "去开启",
-                            onClick = { activationManager.openAutoStartSettings() }
+                            onClick = {
+                                if (!activationManager.openAutoStartSettings()) {
+                                    Toast.makeText(
+                                        context,
+                                        activationManager.brandAutoStartFallbackToast(isEn = false),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
                         )
 
                         WizardActionCard(
@@ -1630,6 +1638,51 @@ private fun SettingsPageScreen(
                             Text(tr("连接时向主控端同步通知历史", "Sync active notifications to controller"), fontSize = 12.sp, color = TextSecondary)
                         }
                         Switch(checked = notifSync, onCheckedChange = { notifSync = it })
+                    }
+
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(BorderColor.copy(alpha = 0.6f))
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            tr("后台保活与自启动（防杀后台）", "Background Keep-Alive & Auto-Start"),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = activationManager.brandAutoStartHint(isEn),
+                            fontSize = 12.sp,
+                            color = TextSecondary,
+                            lineHeight = 17.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { activationManager.openBatteryOptimizationSettings() },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(tr("电池无限制", "Unrestricted Battery"), fontSize = 12.5.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (!activationManager.openAutoStartSettings()) {
+                                        Toast.makeText(
+                                            context,
+                                            activationManager.brandAutoStartFallbackToast(isEn),
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(tr("应用自启动", "App Auto-Start"), fontSize = 12.5.sp)
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

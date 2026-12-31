@@ -242,7 +242,7 @@ struct DeviceListView: View {
                     .foregroundStyle(.primary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.2"))
+                Text("v" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.3"))
                     .font(.caption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
             }

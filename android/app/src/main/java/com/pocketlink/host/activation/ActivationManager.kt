@@ -150,11 +150,14 @@ class ActivationManager(private val context: Context) {
         }
     }
 
-    fun openAutoStartSettings() {
+    fun openAutoStartSettings(): Boolean {
         val candidates = listOf(
             ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
-            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.oplus.safe", "com.oplus.startupapp.view.StartupAppListActivity"),
+            ComponentName("com.oplus.battery", "com.oplus.startupapp.view.StartupAppListActivity"),
             ComponentName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
             ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
             ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
             ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
@@ -167,7 +170,7 @@ class ActivationManager(private val context: Context) {
                 this.component = component
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (runCatching { context.startActivity(intent) }.isSuccess) return
+            if (runCatching { context.startActivity(intent) }.isSuccess) return true
         }
         val fallback = Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -176,9 +179,62 @@ class ActivationManager(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(fallback) }
+        return false
     }
 
     fun openHyperOsAutoStartSettings() = openAutoStartSettings()
+
+    fun brandAutoStartHint(isEn: Boolean = false): String =
+        brandAutoStartHint(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty(), isEn)
+
+    fun brandAutoStartFallbackToast(isEn: Boolean = false): String =
+        brandAutoStartFallbackToast(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty(), isEn)
+
+    companion object {
+        fun isOplusBrand(manufacturer: String, brand: String): Boolean {
+            val combined = "$manufacturer $brand".lowercase()
+            return combined.contains("realme") || combined.contains("oppo") || combined.contains("oneplus")
+        }
+
+        fun isXiaomiBrand(manufacturer: String, brand: String): Boolean {
+            val combined = "$manufacturer $brand".lowercase()
+            return combined.contains("xiaomi") || combined.contains("redmi") || combined.contains("poco")
+        }
+
+        fun brandAutoStartHint(manufacturer: String, brand: String, isEn: Boolean): String = when {
+            isOplusBrand(manufacturer, brand) -> if (isEn) {
+                "realme / OPPO / OnePlus: Turn on PocketLink in Settings → Apps → Auto launch (and allow background activity). This uses slightly more standby battery, but prevents the system from killing PocketLink and losing connection."
+            } else {
+                "realme / OPPO / 一加：请前往「设置 → 应用 → 自启动」打开 PocketLink（并在耗电管理中允许后台活动）。开启后会增加少量待机耗电，但能防止系统杀后台导致外出连不上。"
+            }
+
+            isXiaomiBrand(manufacturer, brand) -> if (isEn) {
+                "Xiaomi / Redmi: Enable Auto-start in App Info and set Battery saver to No restrictions. Uses slightly more standby battery in exchange for reliable remote wake."
+            } else {
+                "小米 / Redmi：请在「应用信息 → 自启动」中打开 PocketLink，并将省电策略设为「无限制」。开启后会增加少量待机耗电，但能大幅减少后台掉线。"
+            }
+
+            else -> if (isEn) {
+                "Allow PocketLink in system Settings → Apps → Auto-start / Background launch (e.g. realme: Settings → Apps → Auto launch). Uses slightly more standby battery, but prevents background kills."
+            } else {
+                "请在系统「设置 → 应用 → 自启动 / 后台启动」中打开 PocketLink（如 realme 在「设置 → 应用 → 自启动」开启）。开启后会增加少量待机耗电，但可避免被杀后台连不上。"
+            }
+        }
+
+        fun brandAutoStartFallbackToast(manufacturer: String, brand: String, isEn: Boolean): String = when {
+            isOplusBrand(manufacturer, brand) -> if (isEn) {
+                "System blocks direct jump — please open Settings → Apps → Auto launch and enable PocketLink."
+            } else {
+                "系统限制直接跳转，请手动进入「设置 → 应用 → 自启动」打开 PocketLink"
+            }
+
+            else -> if (isEn) {
+                "Opened App Info — please enable Auto-start / Allow background activity for PocketLink."
+            } else {
+                "已打开应用详情，请同时检查「设置 → 应用 → 自启动」并开启 PocketLink"
+            }
+        }
+    }
 
     fun openNotificationSettings(forPairing: Boolean = false): Boolean {
         fun open(action: String) = runCatching {

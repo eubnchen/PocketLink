@@ -22,6 +22,7 @@ struct RemoteControlView: View {
     @State private var showMoreTools = false
     @State private var showHomeBallGuide = false
     @State private var showFullTouchHint = false
+    @State private var exitingWithLock = false
     @State private var showTextBar = false
     @State private var liveKeyboardMode = true
     @State private var textDraft = ""
@@ -471,6 +472,26 @@ struct RemoteControlView: View {
                 }
                 panelActions
                 moreToolsSection
+                Button {
+                    exitSessionAndLock()
+                } label: {
+                    Label(L("结束远控并锁屏", "Disconnect & Lock", en: isEn), systemImage: "lock.fill")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(
+                            LinearGradient(
+                                colors: [Color(red: 0.18, green: 0.84, blue: 0.56), Color(red: 0.06, green: 0.60, blue: 0.40)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            in: Capsule()
+                        )
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.38), lineWidth: 1))
+                        .shadow(color: DashboardInk.green.opacity(0.35), radius: 12, y: 6)
+                }
+                .buttonStyle(.plain)
+                .disabled(exitingWithLock)
                 Button(role: .destructive) {
                     showFloatingMenu = false
                     exitSession()
@@ -491,6 +512,7 @@ struct RemoteControlView: View {
                         .shadow(color: DashboardInk.coral.opacity(0.35), radius: 12, y: 6)
                 }
                 .buttonStyle(.plain)
+                .disabled(exitingWithLock)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
@@ -499,7 +521,7 @@ struct RemoteControlView: View {
         .background { DashboardBackdrop() }
         .presentationBackground(.ultraThinMaterial)
         .presentationCornerRadius(36)
-        .presentationDetents([.height(548), .large])
+        .presentationDetents([.height(612), .large])
         .presentationDragIndicator(.visible)
     }
 
@@ -809,6 +831,22 @@ struct RemoteControlView: View {
     private func exitSession() {
         stopSession()
         onExit()
+    }
+
+    private func exitSessionAndLock() {
+        guard !exitingWithLock else { return }
+        exitingWithLock = true
+        triggerHaptic()
+        sessionStarted = false
+        hideControls()
+        showSettings = false
+        showDiagnostics = false
+        controller.setPrivacy(foreground: false, inBackground: true, reference: settings.enableFrameReference)
+        Task { @MainActor in
+            await controller.lockRemoteAndDisconnect()
+            exitingWithLock = false
+            onExit()
+        }
     }
 
     // MARK: - Status & Classic Bottom Bar

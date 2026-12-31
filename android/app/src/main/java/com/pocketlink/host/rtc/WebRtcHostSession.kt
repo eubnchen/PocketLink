@@ -441,6 +441,7 @@ class WebRtcHostSession(
                     JSONObject()
                         .put("t", "auth_ok")
                         .put("videoReady", waitForReceiver)
+                        .put("sleepSupported", true)
                         .put("screenOn", powerManager.isInteractive)
                         .put("physicalScreenOff", physicalScreenOff)
                         .put("lockState", ScreenGuard.state(context).wire)
@@ -599,6 +600,22 @@ class WebRtcHostSession(
                 physicalScreenOff = false
                 runCatching { wakeScreen(writer) }
             }
+            "sleep" -> {
+                if (writer == null || interrupted || closed.get()) return
+                val channel = controlChannel ?: return
+                physicalScreenOff = false
+                scope.launch {
+                    val locked = sleepScreen(writer)
+                    if (isActive && !closed.get() && channel === controlChannel) {
+                        sendControlJson(
+                            JSONObject()
+                                .put("t", "sleep_ack")
+                                .put("locked", locked)
+                                .put("screenOn", powerManager.isInteractive)
+                        )
+                    }
+                }
+            }
             "display_power" -> {
                 if (writer == null) return
                 val on = obj.optBoolean("on", true)
@@ -668,6 +685,23 @@ class WebRtcHostSession(
         writer.setDisplayPower(true)
         writer.injectKeycode(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_WAKEUP)
         writer.injectKeycode(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_WAKEUP)
+    }
+
+    private suspend fun sleepScreen(writer: ScrcpyControlWriter): Boolean {
+        if (!powerManager.isInteractive) return true
+        runCatching {
+            writer.injectKeycode(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SLEEP)
+            writer.injectKeycode(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SLEEP)
+        }
+        delay(180L)
+        if (!powerManager.isInteractive) return true
+        // Some OEM skins filter KEYCODE_SLEEP; fall back to KEYCODE_POWER only while still interactive.
+        runCatching {
+            writer.injectKeycode(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_POWER)
+            writer.injectKeycode(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_POWER)
+        }
+        delay(120L)
+        return !powerManager.isInteractive
     }
 
     private fun requestKeyguardWake(request: String) {

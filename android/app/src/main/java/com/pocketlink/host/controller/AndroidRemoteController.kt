@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import android.view.Surface
 import com.pocketlink.host.BuildConfig
 import com.pocketlink.host.crypto.DerivedPairKeys
@@ -12,6 +13,7 @@ import com.pocketlink.host.crypto.PairCrypto
 import com.pocketlink.host.rtc.EarlyCandidates
 import com.pocketlink.host.rtc.WebRtcHostSession
 import com.pocketlink.host.service.SyncedNotificationItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
@@ -132,6 +135,8 @@ class AndroidRemoteController(
     private var sessionId: String = ""
     private var negotiating = false
     private var sessionRequested = false
+    private var hostSupportsSleep = false
+    @Volatile private var sleepAckDeferred: CompletableDeferred<Unit>? = null
     private var expectedServerMac: String? = null
     private val earlyCandidates = EarlyCandidates<IceCandidate>()
     private var pingJob: Job? = null
@@ -172,8 +177,27 @@ class AndroidRemoteController(
         start()
     }
 
+    suspend fun lockAndStop() {
+        if (!stopped.get() && dcAuthenticated.get() && controlChannel?.state() == DataChannel.State.OPEN) {
+            if (hostSupportsSleep) {
+                val ack = CompletableDeferred<Unit>()
+                sleepAckDeferred = ack
+                if (sendControlJson(JSONObject().put("t", "sleep"))) {
+                    withTimeoutOrNull(480L) { ack.await() }
+                }
+                sleepAckDeferred = null
+            } else {
+                sendKeycode(KeyEvent.KEYCODE_SLEEP)
+                delay(220L)
+            }
+        }
+        stop()
+    }
+
     fun stop() {
         if (!stopped.compareAndSet(false, true)) return
+        sleepAckDeferred?.complete(Unit)
+        sleepAckDeferred = null
         pingJob?.cancel()
         reconnectJob?.cancel()
         toastJob?.cancel()
@@ -523,6 +547,7 @@ class AndroidRemoteController(
                     return
                 }
                 dcAuthenticated.set(true)
+                hostSupportsSleep = obj.optBoolean("sleepSupported", false)
                 val lockState = obj.optString("lockState", "unknown")
                 val screenOn = obj.optBoolean("screenOn", true)
                 val physicalOff = obj.optBoolean("physicalScreenOff", false)
@@ -681,6 +706,11 @@ class AndroidRemoteController(
             "notif_cleared" -> {
                 _uiState.update { it.copy(notifications = emptyList()) }
                 remoteStore.clearRemoteNotifications(device.id)
+            }
+
+            "sleep_ack" -> {
+                sleepAckDeferred?.complete(Unit)
+                sleepAckDeferred = null
             }
 
             "clip_sync" -> {
@@ -926,6 +956,9 @@ class AndroidRemoteController(
         pingJob = null
         dcAuthenticated.set(false)
         videoReadySent.set(false)
+        hostSupportsSleep = false
+        sleepAckDeferred?.complete(Unit)
+        sleepAckDeferred = null
         negotiating = false
         sessionRequested = false
         reassembler.reset()

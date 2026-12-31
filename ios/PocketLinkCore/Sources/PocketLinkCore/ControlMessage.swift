@@ -16,6 +16,7 @@ public enum AndroidKeycode: Int, Sendable {
     case enter = 66
     case delete = 67
     case recents = 187
+    case sleep = 223
     case wakeup = 224
 }
 

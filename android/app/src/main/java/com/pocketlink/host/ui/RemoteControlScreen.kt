@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
@@ -86,6 +87,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -120,6 +122,7 @@ import com.pocketlink.host.controller.RemoteConnPhase
 import com.pocketlink.host.controller.RemoteHudStyle
 import com.pocketlink.host.controller.RemoteVideoPreset
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -136,7 +139,9 @@ internal fun RemoteControlScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val scope = rememberCoroutineScope()
     val isEn = LocalAppEnglish.current
+    var exitingWithLock by remember { mutableStateOf(false) }
     val hudStyle by remoteStore.hudStyle.collectAsStateWithLifecycle()
     val defaultQuality by remoteStore.defaultQuality.collectAsStateWithLifecycle()
     val autoBiometric by remoteStore.autoBiometricUnlock.collectAsStateWithLifecycle()
@@ -599,15 +604,8 @@ internal fun RemoteControlScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Button(
-                        onClick = {
-                            showPanel = false
-                            onExit()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5394D)),
-                        shape = CircleShape
-                    ) {
-                        Text(tr("断开远控", "Disconnect"), fontSize = 12.sp)
+                    TextButton(onClick = { showPanel = false }) {
+                        Text(tr("关闭", "Close"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -777,6 +775,60 @@ internal fun RemoteControlScreen(
                                 Text(tr("连接诊断", "Diagnostics"), fontSize = 12.sp)
                             }
                         }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (exitingWithLock) return@Button
+                            exitingWithLock = true
+                            showPanel = false
+                            scope.launch {
+                                controller.lockAndStop()
+                                exitingWithLock = false
+                                onExit()
+                            }
+                        },
+                        enabled = !exitingWithLock,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF16B474),
+                            contentColor = Color.White
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            tr("结束远控并锁屏", "Disconnect & Lock"),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            showPanel = false
+                            onExit()
+                        },
+                        enabled = !exitingWithLock,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFE5394D),
+                            contentColor = Color.White
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            tr("结束远控", "Disconnect"),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

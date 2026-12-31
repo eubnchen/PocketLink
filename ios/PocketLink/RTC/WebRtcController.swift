@@ -88,6 +88,9 @@ final class WebRtcController: NSObject, ObservableObject {
     @Published private(set) var repairingPicture = false
     @Published private(set) var diagnostics = SessionDiagnostics()
     private var coordinatedVideo = false
+    private var hostSupportsSleep = false
+    private var sleepAckContinuation: CheckedContinuation<Void, Never>?
+    private var sleepAckTimeoutTask: Task<Void, Never>?
     @Published private(set) var reference: ReadOnlyPicture?
     @Published private(set) var dismissRequest: String?
     @Published private(set) var lockNotice: String?
@@ -226,6 +229,7 @@ final class WebRtcController: NSObject, ObservableObject {
     }
 
     func disconnect(sendBye: Bool = true) {
+        resolveSleepAckWaiter()
         running = false
         lastPictureWasProtected = false
         privacySuspended = false
@@ -239,6 +243,42 @@ final class WebRtcController: NSObject, ObservableObject {
         autoUnlock.resetForNewSession()
         connectionWake = ConnectionWake()
         state = .idle
+    }
+
+    /// Requests the Android host to turn off and lock its screen before tearing down the session.
+    func lockRemoteAndDisconnect(sendBye: Bool = true) async {
+        if dcAuthenticated, controlChannel?.readyState == .open {
+            if hostSupportsSleep {
+                if sendControlJson(["t": "sleep"]) {
+                    await waitForSleepAck(timeoutMs: 480)
+                }
+            } else {
+                // Backward-compatible path for Android hosts prior to v2.0.3
+                if sendControlJson(["t": "key", "keycode": AndroidKeycode.sleep.rawValue, "action": "tap"]) {
+                    try? await Task.sleep(for: .milliseconds(220))
+                }
+            }
+        }
+        disconnect(sendBye: sendBye)
+    }
+
+    private func waitForSleepAck(timeoutMs: Int) async {
+        resolveSleepAckWaiter()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sleepAckContinuation = continuation
+            sleepAckTimeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(timeoutMs))
+                self?.resolveSleepAckWaiter()
+            }
+        }
+    }
+
+    private func resolveSleepAckWaiter() {
+        sleepAckTimeoutTask?.cancel()
+        sleepAckTimeoutTask = nil
+        let cont = sleepAckContinuation
+        sleepAckContinuation = nil
+        cont?.resume()
     }
 
     private func stopWithError(_ message: String, notify: Bool = false) {
@@ -258,6 +298,8 @@ final class WebRtcController: NSObject, ObservableObject {
         pictureIssue = nil
         repairingPicture = false
         coordinatedVideo = false
+        hostSupportsSleep = false
+        resolveSleepAckWaiter()
         recoveryProbe = nil
         heartbeats.removeAll()
         candidates = EarlyCandidates()
@@ -543,7 +585,7 @@ final class WebRtcController: NSObject, ObservableObject {
         if dcAuthenticated {
             snapshot.autoUnlockHostReady = autoUnlock.hostReady
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.2"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.3"
         return snapshot.formattedSummary(appVersion: version)
     }
 
@@ -1307,6 +1349,7 @@ final class WebRtcController: NSObject, ObservableObject {
             guard !dcAuthenticated, !pendingClientNonce.isEmpty else { return }
             dcAuthenticated = true
             coordinatedVideo = obj["videoReady"] as? Bool == true
+            hostSupportsSleep = obj["sleepSupported"] as? Bool == true
             health.authenticated(at: uptime)
             let hostAutoUnlockReady = obj["autoUnlockReady"] as? Bool
             diagnostics.autoUnlockHostReady = hostAutoUnlockReady
@@ -1458,6 +1501,9 @@ final class WebRtcController: NSObject, ObservableObject {
         case "notif_cleared":
             notifications.removeAll()
             DashboardStore.shared.clearNotifications(for: device.id)
+
+        case "sleep_ack":
+            resolveSleepAckWaiter()
 
         case "pong":
             let sentTs = (obj["ts"] as? NSNumber)?.int64Value ?? 0
