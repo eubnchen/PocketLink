@@ -55,10 +55,41 @@ class ActivationManager(private val context: Context) {
     suspend fun startScrcpy(
         config: ScrcpyVideoConfig, onBackend: (String) -> Unit
     ): ScrcpySessionHandle {
-        val backend = resolveReadyBackend()
-            ?: throw IllegalStateException("未激活：请先在首页通过 Shizuku 或无线调试 6 位配对码完成激活")
-        onBackend(backend.backendId)
+        val backend = when (_preferredMode.value) {
+            "shizuku" -> {
+                onBackend(shizuku.backendId)
+                if (shizuku.isReady()) shizuku else throw ScrcpyStartException(
+                    ScrcpyDiagnosticCode.ACTIVATION_REQUIRED,
+                    "Shizuku 未运行或未授权"
+                )
+            }
+            "wireless_adb" -> {
+                onBackend(wirelessAdb.backendId)
+                if (wirelessAdb.isReady()) wirelessAdb else throw wirelessUnavailableException()
+            }
+            else -> if (shizuku.isReady()) {
+                onBackend(shizuku.backendId)
+                shizuku
+            } else {
+                onBackend(wirelessAdb.backendId)
+                if (wirelessAdb.isReady()) wirelessAdb else throw wirelessUnavailableException()
+            }
+        }
         return backend.startScrcpy(config)
+    }
+
+    private fun wirelessUnavailableException(): ScrcpyStartException {
+        return if (wirelessAdb.isWirelessDebuggingExplicitlyOff()) {
+            ScrcpyStartException(
+                ScrcpyDiagnosticCode.ADB_WIFI_DISABLED,
+                "被控端「无线调试」开关已关闭，请在被控端重新开启无线调试"
+            )
+        } else {
+            ScrcpyStartException(
+                ScrcpyDiagnosticCode.ADB_NOT_CONNECTED,
+                "无线调试未连接，请确认已开启无线调试并完成配对"
+            )
+        }
     }
 
     suspend fun runShellCommand(

@@ -10,6 +10,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 enum class ScrcpyDiagnosticCode(val wire: String) {
     OK("ok"),
     ACTIVATION_REQUIRED("activation_required"),
+    ADB_WIFI_DISABLED("adb_wifi_disabled"),
     ADB_NOT_CONNECTED("adb_not_connected"),
     ADB_OPEN_TIMEOUT("adb_open_timeout"),
     JAR_PROBE_FAILED("jar_probe_failed"),
@@ -64,6 +65,7 @@ internal object ScrcpyDiagnostics {
         val msg = error.message.orEmpty().lowercase()
         return when {
             msg.contains("未激活") || msg.contains("shizuku 未运行") -> ScrcpyDiagnosticCode.ACTIVATION_REQUIRED
+            msg.contains("无线调试」开关已关闭") || msg.contains("adb_wifi_disabled") -> ScrcpyDiagnosticCode.ADB_WIFI_DISABLED
             msg.contains("无线调试未连接") || msg.contains("not connected to adb") -> ScrcpyDiagnosticCode.ADB_NOT_CONNECTED
             msg.contains("server verification failed") -> ScrcpyDiagnosticCode.JAR_VERIFY_FAILED
             msg.contains("server check") -> ScrcpyDiagnosticCode.JAR_PROBE_FAILED

@@ -6,8 +6,10 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -18,6 +20,7 @@ import com.pocketlink.host.service.LockWindowGuard
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbStream
 import io.github.muntashirakon.adb.android.AdbMdns
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +29,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
@@ -143,6 +148,8 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
         const val EXTRA_PAIRING_SESSION = "pairing_session"
         const val KEY_PAIRING_CODE = "adb_pairing_code"
         const val ACTION_SUBMIT_PAIRING_CODE = "com.pocketlink.host.ACTION_SUBMIT_PAIRING_CODE"
+        private const val PREFS_NAME = "pocketlink_wireless_adb_v1"
+        private const val KEY_CACHED_TLS_PORT = "cached_tls_port"
 
         @Volatile
         internal var activeInstance: WirelessAdbBackend? = null
@@ -153,8 +160,13 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
 
     private val rng = SecureRandom()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val prefs by lazy { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
+    private val connectMutex = Mutex()
 
     private var discoveredPairingPort: Int? = null
+    @Volatile
+    private var cachedTlsPort: Int = 0
+    private var warmUpJob: Job? = null
 
     private val _lastPairingResult = MutableStateFlow<String>("")
     val lastPairingResult: StateFlow<String> = _lastPairingResult.asStateFlow()
@@ -170,6 +182,100 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
 
     init {
         activeInstance = this
+        cachedTlsPort = runCatching { prefs.getInt(KEY_CACHED_TLS_PORT, 0) }.getOrDefault(0)
+    }
+
+    private fun saveCachedTlsPort(port: Int) {
+        if (port !in 1..65535) return
+        if (cachedTlsPort == port) return
+        cachedTlsPort = port
+        runCatching { prefs.edit().putInt(KEY_CACHED_TLS_PORT, port).apply() }
+    }
+
+    /**
+     * Returns true only when Android explicitly reports `adb_wifi_enabled == 0`.
+     * Returns false when enabled (1) or unreadable (-1) to avoid false negatives on custom ROMs.
+     */
+    fun isWirelessDebuggingExplicitlyOff(): Boolean {
+        val flag = runCatching {
+            Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", -1)
+        }.getOrDefault(-1)
+        return flag == 0
+    }
+
+    /**
+     * Quietly discovers and caches the active wireless ADB TLS port while the screen is awake
+     * and mDNS multicast is unfiltered, so future screen-off remote wakes connect over loopback
+     * in ~30ms without waiting on blocked mDNS.
+     */
+    fun warmUpPortCacheAsync() {
+        if (isWirelessDebuggingExplicitlyOff()) return
+        if (warmUpJob?.isActive == true) return
+        warmUpJob = scope.launch(Dispatchers.IO) {
+            withMulticastLock {
+                discoverTlsConnectTarget(timeoutMs = 3_000L)
+            }
+        }
+    }
+
+    private inline fun <T> withMulticastLock(block: () -> T): T {
+        val wm = runCatching {
+            context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        }.getOrNull()
+        val lock = runCatching {
+            wm?.createMulticastLock("PocketLink::AdbMdns")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull()
+        return try {
+            block()
+        } finally {
+            runCatching { if (lock?.isHeld == true) lock.release() }
+        }
+    }
+
+    private suspend fun discoverTlsConnectTarget(timeoutMs: Long): Pair<String, Int>? {
+        val found = CompletableDeferred<Pair<String, Int>>()
+        var mdns: AdbMdns? = null
+        return try {
+            mdns = AdbMdns(context, AdbMdns.SERVICE_TYPE_TLS_CONNECT) { host, port ->
+                if (port in 1..65535) {
+                    saveCachedTlsPort(port)
+                    val ip = host?.hostAddress?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
+                    if (!found.isCompleted) found.complete(ip to port)
+                }
+            }
+            mdns.start()
+            withTimeoutOrNull(timeoutMs) { found.await() }
+        } catch (cancelled: CancellationException) {
+            if (cancelled !is TimeoutCancellationException) throw cancelled
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "mDNS TLS connect discovery failed: ${e.message}")
+            null
+        } finally {
+            runCatching { mdns?.stop() }
+        }
+    }
+
+    private suspend fun tryDirectConnect(mgr: PocketLinkAdbConnectionManager, host: String, port: Int): Boolean {
+        if (port !in 1..65535) return false
+        return try {
+            withTimeout(2_500L) {
+                runInterruptible(Dispatchers.IO) {
+                    mgr.connect(host, port)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            if (cancelled !is TimeoutCancellationException) throw cancelled
+            runCatching { mgr.disconnect() }
+            false
+        } catch (e: Exception) {
+            Log.d(TAG, "Direct wireless ADB connect $host:$port failed: ${e.message}")
+            runCatching { mgr.disconnect() }
+            false
+        }
     }
 
     private fun adb(): PocketLinkAdbConnectionManager =
@@ -331,25 +437,58 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
         }
     }
 
-    suspend fun connectTls(forceReconnect: Boolean = false): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val connected = runInterruptible {
-                val mgr = adb()
-                if (forceReconnect) {
-                    runCatching { mgr.disconnect() }
-                }
-                mgr.isConnected || mgr.connectTls(context, 8_000L)
+    suspend fun connectTls(forceReconnect: Boolean = false): Boolean = connectMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val mgr = adb()
+            if (!forceReconnect && mgr.isConnected) {
+                _lastPairingResult.value = "无线调试已就绪"
+                if (cachedTlsPort !in 1..65535) warmUpPortCacheAsync()
+                return@withContext true
             }
-            if (connected) _lastPairingResult.value = "无线调试已就绪"
+            if (forceReconnect) {
+                runCatching { mgr.disconnect() }
+            }
+            if (isWirelessDebuggingExplicitlyOff()) {
+                _lastPairingResult.value = "无线调试开关当前已关闭，请重新开启无线调试"
+                return@withContext false
+            }
+
+            // Tier 1: Direct loopback connect to cached TLS port (~30ms, works even while screen-off Doze drops mDNS).
+            val cached = cachedTlsPort
+            if (cached in 1..65535 && tryDirectConnect(mgr, "127.0.0.1", cached)) {
+                _lastPairingResult.value = "无线调试已就绪"
+                return@withContext true
+            }
+
+            // Tier 2 & 3: Hold Wi-Fi MulticastLock so NsdManager/mDNS receives replies even when screen is off.
+            val connected = withMulticastLock {
+                val discovered = discoverTlsConnectTarget(timeoutMs = 4_500L)
+                if (discovered != null) {
+                    val (ip, port) = discovered
+                    if (tryDirectConnect(mgr, "127.0.0.1", port)) {
+                        return@withMulticastLock true
+                    }
+                    if (ip != "127.0.0.1" && tryDirectConnect(mgr, ip, port)) {
+                        return@withMulticastLock true
+                    }
+                }
+                try {
+                    runInterruptible(Dispatchers.IO) {
+                        mgr.connectTls(context, 4_500L)
+                    }
+                } catch (cancelled: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    false
+                } catch (e: Exception) {
+                    Log.w(TAG, "Wireless debugging connection unavailable: ${e.message}")
+                    runCatching { mgr.disconnect() }
+                    false
+                }
+            }
+            if (connected) {
+                _lastPairingResult.value = "无线调试已就绪"
+            }
             connected
-        } catch (cancelled: CancellationException) {
-            // Discovery also throws InterruptedException for a normal mDNS timeout.
-            currentCoroutineContext().ensureActive()
-            false
-        } catch (e: Exception) {
-            Log.w(TAG, "Wireless debugging connection unavailable: ${e.message}")
-            runCatching { adb().disconnect() }
-            false
         }
     }
 
@@ -605,6 +744,8 @@ class WirelessAdbBackend(private val context: Context) : ActivationBackend {
     }
 
     override fun shutdown() {
+        warmUpJob?.cancel()
+        warmUpJob = null
         scope.launch { cancelPairingIfActive() }
         stopActiveServer()
         runCatching { adb().disconnect() }

@@ -39,6 +39,10 @@ class ScrcpyDiagnosticsTest {
         assertEquals(ScrcpyDiagnosticCode.ADB_OPEN_TIMEOUT, ScrcpyDiagnostics.classifyException(explicit))
 
         assertEquals(
+            ScrcpyDiagnosticCode.ADB_WIFI_DISABLED,
+            ScrcpyDiagnostics.classifyException(IllegalStateException("被控端「无线调试」开关已关闭"))
+        )
+        assertEquals(
             ScrcpyDiagnosticCode.ADB_NOT_CONNECTED,
             ScrcpyDiagnostics.classifyException(IllegalStateException("无线调试未连接，请先开启无线调试并完成配对"))
         )

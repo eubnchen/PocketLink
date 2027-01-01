@@ -585,7 +585,7 @@ final class WebRtcController: NSObject, ObservableObject {
         if dcAuthenticated {
             snapshot.autoUnlockHostReady = autoUnlock.hostReady
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.3"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.4"
         return snapshot.formattedSummary(appVersion: version)
     }
 
@@ -1541,6 +1541,12 @@ final class WebRtcController: NSObject, ObservableObject {
             if !errBackend.isEmpty { diagnostics.backend = errBackend }
             if !detail.isEmpty { diagnostics.hostDetail = detail }
             diagnostics.record("\(type):\(detail.isEmpty ? (code ?? "ended") : detail)", at: uptime)
+            if let pendingUnlock = autoUnlock.activeRequestId {
+                let failDetail = detail.isEmpty ? "no_writer" : "no_writer_\(detail)"
+                diagnostics.lastUnlockStatus = "failed:\(failDetail)"
+                _ = autoUnlock.handleResult(request: pendingUnlock, status: "failed", detail: failDetail)
+                lockNotice = autoUnlock.banner?.message
+            }
             if code == "video_start_failed" || type == "video_ended" {
                 // Never leave input enabled against the last displayed frame.
                 if screen.black || lastPictureWasProtected {

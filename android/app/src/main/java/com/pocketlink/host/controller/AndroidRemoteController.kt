@@ -913,6 +913,8 @@ class AndroidRemoteController(
     }
 
     private fun friendlyHostError(detail: String, fallback: String): String = when (detail) {
+        "adb_wifi_disabled" ->
+            "被控端「无线调试」开关当前已关闭（adb_wifi_disabled）。请在被控端开发者选项中重新打开无线调试后重试。"
         "activation_required", "adb_not_connected" ->
             "被控端无线调试未连接或未完成授权（$detail）。请在被控端点击首页「免弹窗权限」完成无线调试配对并确保无线调试开关已开。"
         "adb_open_timeout", "socket_timeout" ->

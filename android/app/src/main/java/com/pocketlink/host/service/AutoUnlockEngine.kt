@@ -99,8 +99,9 @@ internal class AutoUnlockEngine(
     private val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
 
     suspend fun executeUnlock(
-        backendId: String,
+        getBackendId: () -> String,
         getWriter: () -> ScrcpyControlWriter?,
+        getStreamFailure: () -> String?,
         getDimensions: () -> Pair<Int, Int>,
         isSessionActive: () -> Boolean,
         wake: (ScrcpyControlWriter) -> Unit
@@ -120,8 +121,12 @@ internal class AutoUnlockEngine(
             return UnlockExecutionResult(UnlockResultStatus.NOT_CONFIGURED)
         }
 
-        val writer = awaitWriter(getWriter, isSessionActive, timeoutMs = 4_000L)
-            ?: return UnlockExecutionResult(UnlockResultStatus.FAILED, "no_writer")
+        val writer = awaitWriter(getWriter, getStreamFailure, isSessionActive, timeoutMs = 12_000L)
+            ?: return UnlockExecutionResult(
+                UnlockResultStatus.FAILED,
+                getStreamFailure()?.let { "no_writer_$it" } ?: "no_writer"
+            )
+        val backendId = getBackendId()
 
         val wantStealth = vault.isStealthScreenOff()
         var stealthActive = false
@@ -468,12 +473,14 @@ internal class AutoUnlockEngine(
 
     private suspend fun awaitWriter(
         getWriter: () -> ScrcpyControlWriter?,
+        getStreamFailure: () -> String?,
         isSessionActive: () -> Boolean,
         timeoutMs: Long
     ): ScrcpyControlWriter? {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (isSessionActive() && SystemClock.elapsedRealtime() < deadline) {
             getWriter()?.let { return it }
+            if (getStreamFailure() != null) return null
             delay(50L)
         }
         return null

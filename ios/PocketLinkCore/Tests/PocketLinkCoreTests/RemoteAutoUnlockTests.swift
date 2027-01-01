@@ -77,5 +77,16 @@ struct RemoteAutoUnlockTests {
         )
         #expect(stealthStart && stealthRejected)
         #expect(state.banner?.message.contains("解锁时熄灭本机屏幕") == true)
+
+        state.resetForNewSession()
+        state.updateHostReady(true)
+        let adbOffStart = state.beginRequest(id: "req-adb-off")
+        let adbOffResult = state.handleResult(
+            request: "req-adb-off",
+            status: "failed",
+            detail: "no_writer_adb_wifi_disabled"
+        )
+        #expect(adbOffStart && adbOffResult)
+        #expect(state.banner?.message.contains("无线调试") == true)
     }
 }

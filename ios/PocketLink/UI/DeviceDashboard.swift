@@ -138,35 +138,69 @@ struct OpticalDeviceHeroCard<MenuContent: View>: View {
 
                 Spacer(minLength: 4)
 
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Menu {
                         menuContent()
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(.white.opacity(0.82))
-                            .frame(width: 34, height: 34)
-                            .background(.white.opacity(0.06), in: Circle())
-                            .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 0.85))
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .frame(width: 36, height: 36)
+                            .background(.white.opacity(0.08), in: Circle())
+                            .overlay(Circle().strokeBorder(.white.opacity(0.32), lineWidth: 0.9))
                     }
                     .accessibilityLabel(L("设备选项", "Device options", en: isEn))
 
                     Button(action: onConnect) {
-                        Image(systemName: needsReview ? "gearshape" : "arrow.up.right")
-                            .font(.system(size: 15, weight: .light))
-                            .foregroundStyle(.white.opacity(0.94))
-                            .frame(width: 44, height: 44)
+                        let connectColors: [Color] = if needsReview {
+                            [Color(red: 1.00, green: 0.72, blue: 0.28), Color(red: 0.88, green: 0.46, blue: 0.14)]
+                        } else {
+                            switch presence {
+                            case .online:
+                                [Color(red: 0.24, green: 0.94, blue: 0.68), Color(red: 0.05, green: 0.68, blue: 0.48)]
+                            case .checking:
+                                [Color(red: 0.34, green: 0.78, blue: 1.00), Color(red: 0.14, green: 0.48, blue: 0.92)]
+                            case .offline:
+                                [Color.white.opacity(0.34), Color.white.opacity(0.16)]
+                            }
+                        }
+                        let glowColor: Color = if needsReview {
+                            DashboardInk.amber.opacity(0.45)
+                        } else {
+                            switch presence {
+                            case .online: DashboardInk.green.opacity(0.55)
+                            case .checking: DashboardInk.cyan.opacity(0.42)
+                            case .offline: Color.black.opacity(0.26)
+                            }
+                        }
+
+                        Image(systemName: needsReview ? "gearshape.fill" : "arrow.up.right")
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(.white)
+                            .shadow(color: Color.black.opacity(0.20), radius: 2, y: 1)
+                            .frame(width: 54, height: 54)
                             .background(
                                 Circle()
-                                    .fill(presence == .online ? Color.white.opacity(0.10) : Color.white.opacity(0.05))
+                                    .fill(
+                                        LinearGradient(
+                                            colors: connectColors,
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
                             )
                             .overlay(
                                 Circle()
                                     .strokeBorder(
-                                        presence == .online ? Color.white.opacity(0.46) : Color.white.opacity(0.30),
-                                        lineWidth: 0.9
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(0.84), Color.white.opacity(0.28)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        lineWidth: 1.5
                                     )
                             )
+                            .shadow(color: glowColor, radius: 14, y: 5)
                     }
                     .buttonStyle(ScalePressButtonStyle())
                     .accessibilityLabel(

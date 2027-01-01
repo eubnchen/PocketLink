@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -118,6 +119,10 @@ class PocketLinkHostService : Service() {
 
     private val powerEvents = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            // Refresh wireless ADB port cache while screen is awake & mDNS is unfiltered.
+            if (intent.action == Intent.ACTION_SCREEN_ON || intent.action == Intent.ACTION_USER_PRESENT) {
+                (application as? PocketLinkApp)?.activationManager?.wirelessAdb?.warmUpPortCacheAsync()
+            }
             // Send a fresh sample only over an already authenticated channel.
             activeSession?.reportScreenState()
         }
@@ -127,6 +132,7 @@ class PocketLinkHostService : Service() {
     @Volatile
     private var activeSession: WebRtcHostSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -158,6 +164,7 @@ class PocketLinkHostService : Service() {
             }
             else -> {
                 startHostForeground("PocketLink 待机中…")
+                (application as? PocketLinkApp)?.activationManager?.wirelessAdb?.warmUpPortCacheAsync()
                 if (signalingClient == null) {
                     restartSignaling()
                 }
@@ -331,11 +338,21 @@ class PocketLinkHostService : Service() {
     }
 
     private fun acquireSessionWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketLink::SessionWake").apply {
-            setReferenceCounted(false)
-            acquire(2 * 60 * 60 * 1000L) // safety 2h timeout
+        if (wakeLock?.isHeld != true) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketLink::SessionWake").apply {
+                setReferenceCounted(false)
+                acquire(2 * 60 * 60 * 1000L) // safety 2h timeout
+            }
+        }
+        if (wifiLock?.isHeld != true) {
+            runCatching {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "PocketLink::SessionWifi")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
         }
     }
 
@@ -344,6 +361,10 @@ class PocketLinkHostService : Service() {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
         wakeLock = null
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+        wifiLock = null
     }
 
     private fun tearDownAll() {

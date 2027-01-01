@@ -134,6 +134,8 @@ class WebRtcHostSession(
     private var controlWriter: ScrcpyControlWriter? = null
     @Volatile
     private var streamJob: Job? = null
+    @Volatile
+    private var streamFailedDetail: String? = null
     private val streamLock = Any()
     private val videoStart = VideoStartGate()
     private val remoteCandidates = EarlyCandidates<IceCandidate>()
@@ -502,11 +504,13 @@ class WebRtcHostSession(
                     )
                     return
                 }
+                ensureScrcpyStarted()
                 scope.launch {
                     fun activeSession() = isActive && authenticated && !interrupted && channel === controlChannel
                     val result = unlockEngine.executeUnlock(
-                        backendId = activeBackendId,
+                        getBackendId = { activeBackendId },
                         getWriter = { controlWriter },
+                        getStreamFailure = { streamFailedDetail },
                         getDimensions = { currentWidth to currentHeight },
                         isSessionActive = ::activeSession,
                         wake = ::wakeScreen
@@ -793,6 +797,7 @@ class WebRtcHostSession(
         }
         try {
             if (!current()) return
+            streamFailedDetail = null
             report(VideoStage.PREPARING)
             // Assign inside the timeout so even a cancellation at the return
             // boundary still leaves the handle owned by our finally block.
@@ -862,8 +867,16 @@ class WebRtcHostSession(
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
             if (current()) {
                 val detail = ScrcpyDiagnostics.classifyException(e)
+                streamFailedDetail = detail.wire
                 val activation = detail == ScrcpyDiagnosticCode.ACTIVATION_REQUIRED ||
+                    detail == ScrcpyDiagnosticCode.ADB_WIFI_DISABLED ||
                     detail == ScrcpyDiagnosticCode.ADB_NOT_CONNECTED
+                val message = when (detail) {
+                    ScrcpyDiagnosticCode.ADB_WIFI_DISABLED -> "被控端「无线调试」开关已关闭，请重新开启无线调试"
+                    ScrcpyDiagnosticCode.ADB_NOT_CONNECTED -> "被控端无线调试未连接，请确认无线调试已开启并完成配对"
+                    ScrcpyDiagnosticCode.ACTIVATION_REQUIRED -> "请先在安卓端完成远控授权"
+                    else -> "安卓暂时无法启动画面"
+                }
                 onVideoStage(VideoStage.FAILED)
                 sendControlJson(
                     JSONObject()
@@ -872,7 +885,7 @@ class WebRtcHostSession(
                         .put("backend", activeBackendId)
                         .put("detail", detail.wire)
                         .put("code", if (activation) "activation_required" else "video_start_failed")
-                        .put("message", if (activation) "请先在安卓端完成远控授权" else "安卓暂时无法启动画面")
+                        .put("message", message)
                 )
             }
         } finally {

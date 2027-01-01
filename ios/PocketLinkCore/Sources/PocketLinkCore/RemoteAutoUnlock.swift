@@ -123,9 +123,17 @@ public struct RemoteAutoUnlock: Equatable, Sendable {
                 showManualWake: true
             )
         default:
+            let message: String
+            if detail.contains("adb_wifi_disabled") {
+                message = "被控端「无线调试」开关当前已关闭，请在安卓开发者选项重新开启无线调试后再试。"
+            } else if detail.contains("adb_not_connected") || detail.contains("no_writer") {
+                message = "被控端无线调试通道尚未连上，请确认安卓已开启无线调试、连接 Wi-Fi 并完成配对。"
+            } else {
+                message = "请查看安卓手机状态，或点击下方亮屏检查。"
+            }
             banner = RemoteUnlockBanner(
                 title: "未能确认是否已解锁",
-                message: "请查看安卓手机状态，或点击下方亮屏检查。",
+                message: message,
                 isError: true,
                 showManualWake: true
             )
